@@ -11,7 +11,7 @@ type ResortOption = {
   slug: string | null;
 };
 
-type ReadyStayRow = {
+export type ReadyStayRow = {
   id: string;
   slug: string | null;
   title: string | null;
@@ -45,6 +45,9 @@ type ReadyStayRow = {
   rental_id: string;
   resort_id: string;
   room_type: string;
+  calculator_view_code?: string | null;
+  view_label?: string | null;
+  owner?: { display_name?: string | null } | null;
   season_type: string;
   owner_price_per_point_cents: number;
   founding_bonus_per_point_cents?: number | null;
@@ -133,8 +136,16 @@ function formatCurrencyFromCents(value: number) {
   return `$${(value / 100).toFixed(2)}`;
 }
 
-function formatDollars(value: number) {
-  return `$${value.toFixed(2)}`;
+function PricingLine({ label, rate, total, emphasis = false }: {
+  label: string; rate: number | null; total: number | null; emphasis?: boolean;
+}) {
+  return (
+    <tr className={emphasis ? 'border-t border-slate-600 bg-[#26343a] font-semibold text-white' : 'border-t border-[#3a3a3a] text-slate-200'}>
+      <th scope="row" className="py-2 pl-3 pr-2 text-left font-medium">{label}</th>
+      <td className="px-2 py-2 text-right tabular-nums">{rate == null ? '—' : formatCurrencyFromCents(rate)}</td>
+      <td className={`py-2 pl-2 pr-3 text-right tabular-nums ${emphasis ? 'text-base font-bold' : ''}`}>{total == null ? '—' : formatCurrencyFromCents(total)}</td>
+    </tr>
+  );
 }
 
 function rowNeedsReview(row: ReadyStayRow) {
@@ -166,6 +177,7 @@ export default function AdminReadyStaysManager({ rows, resorts }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [feedbackId, setFeedbackId] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [createLoading, setCreateLoading] = useState(false);
 
@@ -228,6 +240,7 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
   }
 
   async function createRow() {
+    setFeedbackId(null);
     if (!createForm.owner_id || !createForm.rental_id || !createForm.resort_id) {
       setError('owner_id, rental_id, and resort are required.');
       return;
@@ -241,105 +254,128 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
     setError(null);
     setNotice(null);
 
-    const response = await fetch('/api/admin/ready-stays', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        ...createForm,
-        sort_override: createForm.sort_override === '' ? null : Number(createForm.sort_override),
-        expires_at: createForm.expires_at ? isoOrNull(createForm.expires_at) : null,
-      }),
-    });
+    try {
+      const response = await fetch('/api/admin/ready-stays', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...createForm,
+          sort_override: createForm.sort_override === '' ? null : Number(createForm.sort_override),
+          expires_at: createForm.expires_at ? isoOrNull(createForm.expires_at) : null,
+        }),
+      });
 
-    const payload = (await response.json().catch(() => ({}))) as { error?: string };
-    if (!response.ok) {
-      setError(payload.error ?? 'Unable to create Ready Stay.');
+      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        setError(payload.error ?? 'Unable to create Ready Stay.');
+        setCreateLoading(false);
+        return;
+      }
+
       setCreateLoading(false);
-      return;
+      setShowCreate(false);
+      setNotice('Ready Stay created.');
+      router.refresh();
+    } catch {
+      setError('Unable to create Ready Stay. Please try again.');
+      setCreateLoading(false);
     }
-
-    setCreateLoading(false);
-    setShowCreate(false);
-    setNotice('Ready Stay created.');
-    router.refresh();
   }
 
   async function removeListing(id: string) {
     if (!window.confirm('Remove this listing from public/admin active controls?')) return;
 
+    setFeedbackId(id);
     setBusyId(id);
     setError(null);
     setNotice(null);
 
-    const response = await fetch('/api/admin/ready-stays', {
-      method: 'DELETE',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id }),
-    });
+    try {
+      const response = await fetch('/api/admin/ready-stays', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
 
-    const payload = (await response.json().catch(() => ({}))) as { error?: string };
-    if (!response.ok) {
-      setError(payload.error ?? 'Unable to remove this listing.');
+      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        setError(payload.error ?? 'Unable to remove this listing.');
+        setBusyId(null);
+        return;
+      }
+
       setBusyId(null);
-      return;
+      setNotice('Listing removed.');
+      router.refresh();
+    } catch {
+      setError('Unable to remove this listing. Please try again.');
+      setBusyId(null);
     }
-
-    setBusyId(null);
-    setNotice('Listing removed.');
-    router.refresh();
   }
 
   async function approveSubmission(id: string) {
+    setFeedbackId(id);
     setBusyId(id);
     setError(null);
     setNotice(null);
 
-    const response = await fetch(`/api/admin/ready-stays/${id}/approve`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-    });
+    try {
+      const response = await fetch(`/api/admin/ready-stays/${id}/approve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
 
-    const payload = (await response.json().catch(() => ({}))) as { error?: string };
-    if (!response.ok) {
-      setError(payload.error ?? 'Unable to approve this Ready Stay.');
+      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        setError(payload.error ?? 'Unable to approve this Ready Stay.');
+        setBusyId(null);
+        return;
+      }
+
       setBusyId(null);
-      return;
+      setNotice('Ready Stay approved and published.');
+      router.refresh();
+    } catch {
+      setError('Unable to approve this Ready Stay. Please try again.');
+      setBusyId(null);
     }
-
-    setBusyId(null);
-    setNotice('Ready Stay approved and published.');
-    router.refresh();
   }
 
   async function rejectSubmission(id: string) {
     const reason = window.prompt('Reason for denial');
     if (!reason || !reason.trim()) return;
 
+    setFeedbackId(id);
     setBusyId(id);
     setError(null);
     setNotice(null);
 
-    const response = await fetch(`/api/admin/ready-stays/${id}/reject`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reason: reason.trim() }),
-    });
+    try {
+      const response = await fetch(`/api/admin/ready-stays/${id}/reject`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
 
-    const payload = (await response.json().catch(() => ({}))) as { error?: string };
-    if (!response.ok) {
-      setError(payload.error ?? 'Unable to deny this Ready Stay.');
+      const payload = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        setError(payload.error ?? 'Unable to deny this Ready Stay.');
+        setBusyId(null);
+        return;
+      }
+
       setBusyId(null);
-      return;
+      setNotice('Owner notified and Ready Stay returned for more information.');
+      router.refresh();
+    } catch {
+      setError('Unable to deny this Ready Stay. Please try again.');
+      setBusyId(null);
     }
-
-    setBusyId(null);
-    setNotice('Owner notified and Ready Stay returned for more information.');
-    router.refresh();
   }
 
   return (
-    <div className="space-y-6">
+    <div className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-semibold" style={{ color: '#64748b' }}>Manage live placements</h2>
@@ -348,14 +384,14 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
         <button
           type="button"
           onClick={() => setShowCreate((prev) => !prev)}
-          className="rounded-full bg-[#10a37f] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0d8c6d]"
+          className="min-h-11 rounded-full bg-[#10a37f] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0d8c6d]"
         >
           {showCreate ? 'Hide Create Form' : 'Create Ready Stay'}
         </button>
       </div>
 
-      {error ? <p className="rounded-xl border border-[#7f1d1d] bg-[#450a0a] px-3 py-2 text-sm text-[#fecaca]">{error}</p> : null}
-      {notice ? <p className="rounded-xl border border-[#064e3b] bg-[#022c22] px-3 py-2 text-sm text-[#a7f3d0]">{notice}</p> : null}
+      {!feedbackId && error ? <p role="alert" className="rounded-xl border border-[#7f1d1d] bg-[#450a0a] px-3 py-2 text-sm text-[#fecaca]">{error}</p> : null}
+      {!feedbackId && notice ? <p role="status" className="rounded-xl border border-[#064e3b] bg-[#022c22] px-3 py-2 text-sm text-[#a7f3d0]">{notice}</p> : null}
 
       {showCreate ? (
         <section className="grid gap-3 rounded-2xl border border-[#3a3a3a] bg-[#2f2f2f] p-4 md:grid-cols-2">
@@ -388,7 +424,7 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
             <label className="inline-flex items-center gap-2"><input type="checkbox" checked={createForm.placement_search} onChange={(e) => setCreateForm((p) => ({ ...p, placement_search: e.target.checked }))} /> Search</label>
           </div>
           <div className="md:col-span-2 flex justify-end">
-            <button type="button" onClick={createRow} disabled={createLoading} className="rounded-full bg-[#10a37f] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
+            <button type="button" onClick={createRow} disabled={createLoading} className="min-h-11 rounded-full bg-[#10a37f] px-5 py-2 text-sm font-semibold text-white disabled:opacity-50">
               {createLoading ? 'Creating…' : 'Create Ready Stay'}
             </button>
           </div>
@@ -403,7 +439,6 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
           const editor = editors[row.id] ?? toEditor(row);
           const rowBusy = busyId === row.id;
           const requiresApproval = rowNeedsReview(row);
-          const totalReservationCents = editor.guest_price_per_point_cents * row.points;
           const ownerBaseRateCents = row.locked_owner_base_rate_per_point_cents ?? editor.owner_price_per_point_cents;
           const ownerBasePerPoint = ownerBaseRateCents / 100;
           const foundingBonusPerPointCents = Math.max(0, Number(
@@ -411,107 +446,83 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
           ));
           const payoutBreakdown = calculateReadyStayPayoutBreakdown({
             points: row.points,
-            ownerBaseRatePerPointCents: editor.owner_price_per_point_cents,
+            ownerBaseRatePerPointCents: ownerBaseRateCents,
             foundingBonusPerPointCents,
             guestPricePerPointCents: editor.guest_price_per_point_cents,
             lockedOwnerTotalRatePerPointCents: row.locked_owner_total_rate_per_point_cents,
             lockedOwnerTotalCents: row.locked_owner_total_cents,
           });
-          const totalOwnerPayoutCents = payoutBreakdown.ownerTotalCents ?? 0;
-          const totalHannaMarginCents = payoutBreakdown.hannaMarginAfterBonusCents ?? 0;
-          const hannaMarginPerPointCents = editor.guest_price_per_point_cents - editor.owner_price_per_point_cents - foundingBonusPerPointCents;
+          const hannaMarginPerPointCents = row.points > 0 && payoutBreakdown.hannaMarginAfterBonusCents != null
+            ? payoutBreakdown.hannaMarginAfterBonusCents / row.points : null;
+          const nights = Math.max(0, Math.round((Date.parse(row.check_out) - Date.parse(row.check_in)) / 86400000));
           const isDeclined = row.verification_status === 'rejected';
           const isAccepted = row.status === 'active';
           const canEditPricing = canEditReadyStayPricing(row);
           const canRemove = canSoftRemoveReadyStay(row);
 
           return (
-            <article id={`ready-stay-${row.id}`} key={row.id} className="scroll-mt-24 rounded-2xl border border-[#3a3a3a] bg-[#2f2f2f] p-5">
-              <div className="grid gap-5 xl:grid-cols-[1.4fr_1fr_1fr]">
-                <div className="space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <p className="text-lg font-semibold text-[#ececec]">{row.resorts?.name ?? row.resort_id}</p>
-                      <p className="text-sm text-[#8e8ea0]">{formatDateRange(row.check_in, row.check_out)}</p>
-                    </div>
-                    <span className="rounded-full bg-[#212121] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.2em] text-[#8e8ea0]">
-                      {getAdminStatusLabel(row)}
-                    </span>
-                  </div>
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-xl border border-[#3a3a3a] bg-[#212121] p-3">
-                      <p className="text-[11px] uppercase tracking-[0.2em] text-[#8e8ea0]">Reservation Proof</p>
-                      {row.reservation_proof_public_url ? (
-                        <a
-                          href={row.reservation_proof_public_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="mt-2 inline-flex text-sm font-semibold text-[#ececec] underline underline-offset-4"
-                        >
-                          View uploaded confirmation
-                        </a>
-                      ) : (
-                        <p className="mt-2 text-sm text-rose-300">Preview unavailable</p>
-                      )}
-                    </div>
-                    <div className="rounded-xl border border-[#3a3a3a] bg-[#212121] p-3">
-                      <p className="text-[11px] uppercase tracking-[0.2em] text-[#8e8ea0]">Room Type</p>
-                      <p className="mt-2 text-sm text-[#ececec]">{row.room_type}</p>
-                    </div>
-                    <div className="rounded-xl border border-[#3a3a3a] bg-[#212121] p-3">
-                      <p className="text-[11px] uppercase tracking-[0.2em] text-[#8e8ea0]">Points Needed</p>
-                      <p className="mt-2 text-sm text-[#ececec]">{row.points} points</p>
-                    </div>
-                  <div className="rounded-xl border border-[#3a3a3a] bg-[#212121] p-3">
-                    <p className="text-[11px] uppercase tracking-[0.2em] text-[#8e8ea0]">Guest Price per Point</p>
-                    <p className="mt-2 text-sm text-[#ececec]">{formatCurrencyFromCents(editor.guest_price_per_point_cents)}</p>
-                  </div>
-                  <div className="rounded-xl border border-[#3a3a3a] bg-[#212121] p-3">
-                    <p className="text-[11px] uppercase tracking-[0.2em] text-[#8e8ea0]">Owner Base Payout per Point</p>
-                    <p className="mt-2 text-sm text-[#ececec]">{formatDollars(ownerBasePerPoint)}</p>
-                  </div>
-                  <div className="rounded-xl border border-[#3a3a3a] bg-[#212121] p-3">
-                    <p className="text-[11px] uppercase tracking-[0.2em] text-[#8e8ea0]">Founders Bonus per Point</p>
-                    <p className="mt-2 text-sm text-[#ececec]">{foundingBonusPerPointCents > 0 ? formatCurrencyFromCents(foundingBonusPerPointCents) : "—"}</p>
-                  </div>
-                  <div className="rounded-xl border border-[#3a3a3a] bg-[#212121] p-3">
-                    <p className="text-[11px] uppercase tracking-[0.2em] text-[#8e8ea0]">Hanna Margin per Point after Bonus</p>
-                    <p className="mt-2 text-sm text-[#ececec]">{formatCurrencyFromCents(hannaMarginPerPointCents)}</p>
-                  </div>
-                  <div className="sm:col-span-2 grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-xl border border-[#3a3a3a] bg-[#212121] p-3">
-                      <p className="text-[11px] uppercase tracking-[0.2em] text-[#8e8ea0]">Guest Booking Total</p>
-                      <p className="mt-2 text-sm text-[#ececec]">{formatCurrencyFromCents(totalReservationCents)}</p>
-                    </div>
-                    <div className="rounded-xl border border-[#3a3a3a] bg-[#212121] p-3">
-                      <p className="text-[11px] uppercase tracking-[0.2em] text-[#8e8ea0]">Owner Base Payout</p>
-                      <p className="mt-2 text-sm text-[#ececec]">{formatCurrencyFromCents(ownerBaseRateCents * row.points)}</p>
-                    </div>
-                    <div className="rounded-xl border border-[#3a3a3a] bg-[#212121] p-3">
-                      <p className="text-[11px] uppercase tracking-[0.2em] text-[#8e8ea0]">Founders Bonus</p>
-                      <p className="mt-2 text-sm text-[#ececec]">{foundingBonusPerPointCents > 0 ? formatCurrencyFromCents(foundingBonusPerPointCents * row.points) : "—"}</p>
-                    </div>
-                    <div className="rounded-xl border border-[#3a3a3a] bg-[#212121] p-3">
-                      <p className="text-[11px] uppercase tracking-[0.2em] text-[#8e8ea0]">Total Owner Payout</p>
-                      <p className="mt-2 text-sm text-[#ececec]">{formatCurrencyFromCents(totalOwnerPayoutCents)}</p>
-                    </div>
-                    <div className="rounded-xl border border-[#3a3a3a] bg-[#212121] p-3">
-                      <p className="text-[11px] uppercase tracking-[0.2em] text-[#8e8ea0]">Hanna Margin after Bonus</p>
-                      <p className="mt-2 text-sm text-[#ececec]">{formatCurrencyFromCents(totalHannaMarginCents)}</p>
-                    </div>
-                  </div>
+            <article id={`ready-stay-${row.id}`} key={row.id} aria-labelledby={`stay-title-${row.id}`} aria-busy={rowBusy}
+              className="min-w-0 scroll-mt-24 rounded-2xl border border-[#3a3a3a] bg-[#2f2f2f] p-4 sm:p-5">
+              <header className="min-w-0 space-y-2">
+                <div className="min-w-0 space-y-1">
+                  <h3 id={`stay-title-${row.id}`} className="text-lg font-semibold !text-slate-100">{row.resorts?.name ?? row.resort_id}</h3>
+                  <p className="text-sm text-slate-300">{row.room_type}{` · ${row.view_label || (row.calculator_view_code ? `View: ${row.calculator_view_code}` : 'View not provided')}`}</p>
+                  <p className="text-sm text-slate-300">{formatDateRange(row.check_in, row.check_out)}</p>
                 </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-medium text-slate-100">{nights} {nights === 1 ? 'night' : 'nights'} · {row.points} points</p>
+                  <span className="rounded-full border border-slate-600 bg-[#212121] px-3 py-1 text-xs font-semibold text-slate-200">
+                    {requiresApproval ? 'Review needed' : getAdminStatusLabel(row)}
+                  </span>
                 </div>
+              </header>
 
-                <div className="space-y-3">
+              <div className="mt-3 flex min-w-0 flex-wrap items-center justify-between gap-x-5 gap-y-2 border-y border-[#454545] py-3">
+                <div className="min-w-0 text-sm">
+                  <p className="text-slate-300"><span className="font-medium text-slate-100">Owner: </span>{row.owner?.display_name || row.owner_id}</p>
+                  <p className={foundingBonusPerPointCents > 0 ? 'mt-1 text-emerald-300' : 'mt-1 text-slate-400'}>
+                    {foundingBonusPerPointCents > 0 ? 'Founders Club · Bonus included for this stay' : 'No Founders Club bonus for this stay'}
+                  </p>
+                </div>
+                {row.reservation_proof_public_url ? (
+                  <a href={row.reservation_proof_public_url} target="_blank" rel="noreferrer"
+                    className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-slate-500 px-3 py-2 text-sm font-semibold text-white underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300">
+                    View reservation proof <span aria-hidden="true">↗</span>
+                  </a>
+                ) : <p className="py-2 text-sm text-rose-300">Reservation proof unavailable</p>}
+              </div>
+
+              <div className="mt-4 grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] lg:gap-6">
+                <section className="min-w-0" aria-label="Pricing breakdown">
+                  <table className="w-full table-fixed text-[13px] sm:text-sm">
+                    <caption className="pb-2 text-left text-sm font-semibold text-slate-100">Pricing breakdown</caption>
+                    <colgroup><col className="w-[47%]" /><col className="w-[24%]" /><col className="w-[29%]" /></colgroup>
+                    <thead className="text-xs text-slate-400">
+                      <tr><th scope="col" className="pb-2 pl-3 text-left font-medium">Item</th><th scope="col" className="px-2 pb-2 text-right font-medium">Per point</th><th scope="col" className="pb-2 pr-3 text-right font-medium">Stay total</th></tr>
+                    </thead>
+                    <tbody>
+                      <PricingLine label="Guest price" rate={payoutBreakdown.guestPricePerPointCents} total={payoutBreakdown.guestTotalCents} />
+                      <PricingLine label="Owner base payout" rate={payoutBreakdown.ownerBaseRatePerPointCents} total={payoutBreakdown.ownerBaseTotalCents} />
+                      {foundingBonusPerPointCents > 0 ? <PricingLine label="Founders Club bonus" rate={payoutBreakdown.foundingBonusPerPointCents} total={payoutBreakdown.foundingBonusTotalCents} /> : null}
+                      <PricingLine label="Total owner payout" rate={payoutBreakdown.ownerTotalRatePerPointCents} total={payoutBreakdown.ownerTotalCents} emphasis />
+                      <PricingLine label="Hanna margin before fees" rate={hannaMarginPerPointCents} total={payoutBreakdown.hannaMarginAfterBonusCents} emphasis />
+                    </tbody>
+                  </table>
+                </section>
+
+                <section className="min-w-0 space-y-3" aria-label="Review and management">
+                  <h4 className="text-sm font-semibold !text-slate-100">{requiresApproval ? 'Review reservation' : 'Listing management'}</h4>
+                  {feedbackId === row.id && error ? <p role="alert" className="rounded-lg border border-rose-800 bg-rose-950 px-3 py-2 text-sm text-rose-200">{error}</p> : null}
+                  {feedbackId === row.id && notice ? <p role="status" className="rounded-lg border border-emerald-800 bg-emerald-950 px-3 py-2 text-sm text-emerald-200">{notice}</p> : null}
+                  {rowBusy ? <p role="status" className="text-sm text-slate-300">Saving changes…</p> : null}
                   {canEditPricing ? (
                     <div className="rounded-xl border border-[#3a3a3a] bg-[#212121] p-3">
                       <p className="text-[11px] uppercase tracking-[0.2em] text-[#8e8ea0]">Adjust Owner Base Payout / Point</p>
                       <input
                         type="number"
                         step="0.01"
-                        className="mt-3 w-full rounded border border-[#3a3a3a] bg-[#2f2f2f] px-2 py-1 text-sm text-[#ececec]"
+                        aria-label="Adjust owner base payout per point"
+                        className="mt-2 min-h-11 w-full min-w-0 rounded border border-[#3a3a3a] bg-[#2f2f2f] px-3 py-2 text-base text-[#ececec]"
                         value={ownerBasePerPoint}
                         onChange={(e) => updateRowOwnerPrice(row.id, Number(e.target.value))}
                         placeholder="owner payout / pt"
@@ -526,7 +537,7 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
                           type="button"
                           disabled={rowBusy}
                           onClick={() => approveSubmission(row.id)}
-                          className="rounded-full bg-[#10a37f] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                          className="min-h-11 rounded-full bg-[#10a37f] px-5 py-2 text-sm font-semibold text-white disabled:opacity-50"
                         >
                           {rowBusy ? 'Saving…' : 'Accept'}
                         </button>
@@ -534,7 +545,7 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
                           type="button"
                           disabled={rowBusy}
                           onClick={() => rejectSubmission(row.id)}
-                          className="rounded-full border border-[#7f1d1d] bg-[#450a0a] px-4 py-2 text-xs font-semibold text-[#fecaca] disabled:opacity-50"
+                          className="min-h-11 rounded-full border border-[#7f1d1d] bg-[#450a0a] px-5 py-2 text-sm font-semibold text-[#fecaca] disabled:opacity-50"
                         >
                           Decline
                         </button>
@@ -549,7 +560,7 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
                             type="button"
                             disabled={rowBusy}
                             onClick={() => removeListing(row.id)}
-                            className="rounded-full border border-slate-700 bg-transparent px-4 py-2 text-xs font-semibold text-[#b4b4b4] disabled:opacity-50"
+                            className="min-h-11 rounded-full border border-slate-600 bg-transparent px-4 py-2 text-sm font-semibold text-slate-200 disabled:opacity-50"
                           >
                             Remove Listing
                           </button>
@@ -577,7 +588,7 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
                             type="button"
                             disabled={rowBusy}
                             onClick={() => removeListing(row.id)}
-                            className="rounded-full border border-slate-700 bg-transparent px-4 py-2 text-xs font-semibold text-[#b4b4b4] disabled:opacity-50"
+                            className="min-h-11 rounded-full border border-slate-600 bg-transparent px-4 py-2 text-sm font-semibold text-slate-200 disabled:opacity-50"
                           >
                             Remove Listing
                           </button>
@@ -585,7 +596,7 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
                       </>
                     )}
                   </div>
-                </div>
+                </section>
               </div>
             </article>
           );

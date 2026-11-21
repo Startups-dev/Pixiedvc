@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { Resorts as CalculatorResorts } from "pixiedvc-calculator/engine/charts";
+import type { ViewCode } from "pixiedvc-calculator/engine/types";
 
 import { Card } from "@pixiedvc/design-system";
 import { requireAdminUser } from "@/lib/admin";
@@ -50,6 +52,9 @@ type ReadyStayRow = {
   rental_id: string;
   resort_id: string;
   room_type: string;
+  calculator_view_code?: string | null;
+  view_label?: string | null;
+  owner?: { display_name?: string | null } | null;
   season_type: string;
   owner_price_per_point_cents: number;
   founding_bonus_per_point_cents: number | null;
@@ -65,6 +70,7 @@ type ReadyStayRow = {
   resorts?: {
     name?: string | null;
     slug?: string | null;
+    calculator_code?: string | null;
   } | null;
 };
 
@@ -76,7 +82,7 @@ export default async function AdminReadyStaysPage({ searchParams }: { searchPara
   if (!READY_STAYS_SHOWCASE_FLAGS.enableReadyStaysAdmin) {
     return (
       <div className="min-h-screen bg-[#212121]">
-        <div className="mx-auto max-w-6xl space-y-8 px-6 py-12 text-[#ececec]">
+        <div className="mx-auto min-w-0 max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-10 text-[#ececec]">
         <header className="space-y-2">
           <Link href="/admin" className="text-xs uppercase tracking-[0.3em] text-[#8e8ea0] hover:text-[#ececec]">
             ← Back to admin
@@ -103,7 +109,7 @@ export default async function AdminReadyStaysPage({ searchParams }: { searchPara
   if (!adminClient) {
     return (
       <div className="min-h-screen bg-[#212121]">
-        <div className="mx-auto max-w-6xl space-y-8 px-6 py-12 text-[#ececec]">
+        <div className="mx-auto min-w-0 max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-10 text-[#ececec]">
         <header className="space-y-2">
           <Link href="/admin" className="text-xs uppercase tracking-[0.3em] text-[#8e8ea0] hover:text-[#ececec]">
             ← Back to admin
@@ -130,7 +136,7 @@ export default async function AdminReadyStaysPage({ searchParams }: { searchPara
     adminClient
       .from("ready_stays")
       .select(
-        "id, slug, title, short_description, status, verification_status, verification_submitted_at, verification_approved_at, verification_rejected_at, verification_review_notes, reservation_proof_path, reservation_proof_name, reservation_proof_uploaded_at, featured, priority, sort_override, placement_home, placement_resort, placement_search, check_in, check_out, points, sleeps, image_url, badge, cta_label, href, expires_at, owner_id, rental_id, resort_id, room_type, season_type, owner_price_per_point_cents, guest_price_per_point_cents, founding_bonus_per_point_cents, original_guest_price_per_point_cents, price_reduced_at, created_at, updated_at, resorts(name, slug)",
+        "id, slug, title, short_description, status, verification_status, verification_submitted_at, verification_approved_at, verification_rejected_at, verification_review_notes, reservation_proof_path, reservation_proof_name, reservation_proof_uploaded_at, featured, priority, sort_override, placement_home, placement_resort, placement_search, check_in, check_out, points, sleeps, image_url, badge, cta_label, href, expires_at, owner_id, rental_id, resort_id, room_type, season_type, owner_price_per_point_cents, guest_price_per_point_cents, founding_bonus_per_point_cents, original_guest_price_per_point_cents, price_reduced_at, created_at, updated_at, calculator_view_code, owner:profiles!ready_stays_owner_id_fkey(display_name), resorts(name, slug, calculator_code)",
       )
       .order("created_at", { ascending: false })
       .limit(300),
@@ -140,7 +146,7 @@ export default async function AdminReadyStaysPage({ searchParams }: { searchPara
   if (rowsError || resortsError) {
     return (
       <div className="min-h-screen bg-[#212121]">
-        <div className="mx-auto max-w-6xl space-y-8 px-6 py-12 text-[#ececec]">
+        <div className="mx-auto min-w-0 max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-10 text-[#ececec]">
           <header className="space-y-2">
             <Link href="/admin" className="text-xs uppercase tracking-[0.3em] text-[#8e8ea0] hover:text-[#ececec]">
               ← Back to admin
@@ -203,6 +209,10 @@ export default async function AdminReadyStaysPage({ searchParams }: { searchPara
     const fallbackProof = fallbackProofByRentalId.get(row.rental_id);
     return {
       ...row,
+      view_label: row.calculator_view_code
+        ? CalculatorResorts.find((resort) => resort.code === row.resorts?.calculator_code)
+            ?.viewNames[row.calculator_view_code as ViewCode] ?? row.calculator_view_code
+        : null,
       locked_owner_base_rate_per_point_cents: payoutByRentalId.get(row.rental_id)?.owner_base_rate_per_point_cents ?? null,
       locked_owner_founding_bonus_per_point_cents: payoutByRentalId.get(row.rental_id)?.owner_founding_bonus_per_point_cents ?? null,
       locked_owner_total_rate_per_point_cents: payoutByRentalId.get(row.rental_id)?.owner_rate_per_point_cents ?? null,
@@ -229,7 +239,7 @@ export default async function AdminReadyStaysPage({ searchParams }: { searchPara
   return (
     <div className="min-h-screen bg-[#212121]">
       {validReviewId ? <AdminReservationAlertRead requestId={validReviewId} source="ready_stay" /> : null}
-      <div className="mx-auto max-w-6xl space-y-8 px-6 py-12 text-[#ececec]">
+      <div className="mx-auto min-w-0 max-w-6xl space-y-6 px-4 py-6 sm:px-6 sm:py-10 text-[#ececec]">
         <header className="space-y-2">
           <Link href="/admin" className="text-xs uppercase tracking-[0.3em] text-[#8e8ea0] hover:text-[#ececec]">
             ← Back to admin
