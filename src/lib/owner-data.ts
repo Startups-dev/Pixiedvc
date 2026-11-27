@@ -543,26 +543,17 @@ export async function getOwnerNotifications(userId: string, cookieStore?: Reques
   return (data ?? []) as NotificationRow[];
 }
 
+// Stable application links authorize each request and serve bytes without
+// exposing public or signed Storage URLs. Retain legacy parameters for existing callers during rollout.
 export async function getRentalDocumentUrls(
   documents: RentalDocumentRow[],
-  expiresInSeconds = 3600,
-  cookieStore?: RequestCookies,
+  _expiresInSeconds = 300,
+  _cookieStore?: RequestCookies,
 ) {
-  if (!documents.length) return documents;
-  const supabase = await getServerClient(cookieStore);
-
-  const signed = await Promise.all(
-    documents.map(async (doc) => {
-      if (!doc.storage_path) return { ...doc, signed_url: null };
-      const { data } = await supabase
-        .storage
-        .from("rental-docs")
-        .createSignedUrl(doc.storage_path, expiresInSeconds);
-      return { ...doc, signed_url: data?.signedUrl ?? null };
-    }),
-  );
-
-  return signed;
+  return documents.map((doc) => ({
+    ...doc,
+    signed_url: doc.storage_path ? `/api/rental-docs/${doc.id}` : null,
+  }));
 }
 
 export function getDisplayName(owner: OwnerProfile | null, fallbackEmail: string | null) {

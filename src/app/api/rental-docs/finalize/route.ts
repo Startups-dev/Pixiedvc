@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { parseRentalDocumentPath } from "@/lib/rental-document-path";
 
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 
 const bodySchema = z.object({
-  rental_id: z.string().trim().min(1).max(120),
+  rental_id: z.string().uuid(),
   object_path: z.string().trim().min(1),
   doc_type: z.string().trim().min(1).max(120).regex(/^[a-z0-9_-]+$/i),
   original_name: z.string().trim().min(1).max(255),
@@ -30,7 +31,8 @@ export async function POST(request: Request) {
   const { rental_id: rentalId, object_path: objectPath, doc_type: docType, original_name: originalName, size_bytes: sizeBytes } =
     parsed.data;
 
-  if (!objectPath.startsWith(`owners/${user.id}/rental-docs/${rentalId}/`)) {
+  const documentPath = parseRentalDocumentPath(objectPath);
+  if (!documentPath || documentPath.ownerId !== user.id || documentPath.rentalId !== rentalId || documentPath.documentType !== docType) {
     return NextResponse.json({ error: "Invalid object path" }, { status: 403 });
   }
 

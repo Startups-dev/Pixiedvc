@@ -1,3 +1,5 @@
+import { parseRentalDocumentPath } from "@/lib/rental-document-path";
+
 export function canOwnerViewMatchGuestContact({
   matchStatus,
   rentalId,
@@ -17,5 +19,6 @@ export function isOwnerRentalDocumentStoragePath({
   userId: string;
   rentalId: string;
 }) {
-  return storagePath.trim().startsWith(`owners/${userId}/rental-docs/${rentalId}/`);
+  const path = parseRentalDocumentPath(storagePath);
+  return path?.ownerId === userId && path.rentalId === rentalId;
 }

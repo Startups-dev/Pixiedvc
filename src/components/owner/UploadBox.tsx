@@ -50,6 +50,7 @@ export default function UploadBox({
       headers: {
         "Content-Type": file.type || "application/octet-stream",
         "x-upsert": "false",
+        "Cache-Control": "max-age=0",
       },
       body: file,
     });

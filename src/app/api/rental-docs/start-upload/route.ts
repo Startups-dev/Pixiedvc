@@ -16,7 +16,7 @@ const mimeToExtension: Record<string, string> = {
 };
 
 const bodySchema = z.object({
-  rental_id: z.string().trim().min(1).max(120),
+  rental_id: z.string().uuid(),
   doc_type: z.string().trim().min(1).max(120).regex(/^[a-z0-9_-]+$/i),
   mime_type: z.enum(["application/pdf", "image/jpeg", "image/png"]),
   size_bytes: z.number().int().positive().max(MAX_SIZE_BYTES),

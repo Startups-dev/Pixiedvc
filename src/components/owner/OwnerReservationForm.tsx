@@ -262,6 +262,7 @@ export default function OwnerReservationForm({
       headers: {
         "Content-Type": mimeType,
         "x-upsert": "false",
+        "Cache-Control": "max-age=0",
       },
       body: reservationProofFile,
     });

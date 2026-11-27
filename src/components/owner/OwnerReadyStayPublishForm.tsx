@@ -126,6 +126,7 @@ export default function OwnerReadyStayPublishForm({
       headers: {
         "Content-Type": mimeType,
         "x-upsert": "false",
+        "Cache-Control": "max-age=0",
       },
       body: proofFile,
     });
