@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { Card } from "@pixiedvc/design-system";
@@ -7,8 +6,11 @@ import OwnerEmptyState from "@/components/owner/shared/OwnerEmptyState";
 import OwnerFilterTabs from "@/components/owner/shared/OwnerFilterTabs";
 import OwnerPageHeader from "@/components/owner/shared/OwnerPageHeader";
 import OwnerRecordStatusBadge from "@/components/owner/shared/OwnerRecordStatusBadge";
+import FoundersBonusHistory from "@/components/owner/payouts/FoundersBonusHistory";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getOwnerPayouts } from "@/lib/owner-data";
+import { loadOwnerFoundersBonusHistory } from "@/lib/owner/founders-bonus-history";
 import {
   buildOwnerPayoutListItems,
   buildOwnerPayoutSummaryCards,
@@ -40,7 +42,6 @@ export default async function OwnerPayoutsPage({
 }: {
   searchParams?: Promise<{ status?: string }> | { status?: string };
 }) {
-  const cookieStore = await cookies();
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
@@ -52,7 +53,12 @@ export default async function OwnerPayoutsPage({
 
   const resolvedSearchParams = await searchParams;
   const activeFilter = getPayoutFilter(resolvedSearchParams?.status);
-  const payouts = await getOwnerPayouts(user.id, cookieStore);
+  const payouts = await getOwnerPayouts(user.id);
+  const foundersBonusHistory = await loadOwnerFoundersBonusHistory({
+    client: supabase,
+    adminClient: getSupabaseAdminClient(),
+    userId: user.id,
+  });
   const summaryCards = buildOwnerPayoutSummaryCards(payouts);
   const items = buildOwnerPayoutListItems(payouts);
   const filteredItems = filterOwnerPayoutItems(items, activeFilter);
@@ -75,6 +81,8 @@ export default async function OwnerPayoutsPage({
           </Card>
         ))}
       </div>
+
+      <FoundersBonusHistory report={foundersBonusHistory} />
 
       <OwnerFilterTabs
         tabs={PAYOUT_FILTERS.map((filter) => ({
