@@ -6,11 +6,12 @@ import { buildReservationEarningsCsv, buildTransactionEarningsCsv } from './earn
 
 type Fixture = Record<string, Record<string, unknown>[]>;
 class FakeQuery {
+  static selections: Array<{ table: string; columns: string }> = [];
   private filters: Array<{ key: string; values: unknown[] }> = [];
   private start = 0;
   private end = 999;
   constructor(private table: string, private fixture: Fixture) {}
-  select() { return this; }
+  select(columns: string) { FakeQuery.selections.push({ table: this.table, columns }); return this; }
   order() { return this; }
   range(start: number, end: number) { this.start = start; this.end = end; return this; }
   in(key: string, values: unknown[]) { this.filters.push({ key, values }); return this; }
@@ -73,9 +74,21 @@ const filters = { start: '2026-12-01', end: '2026-12-02', currency: 'all', statu
 const findRow = (report: Awaited<ReturnType<typeof getAdminEarningsReport>>, ref: string) => report.rows.find((row) => row.reservationRef === ref)!;
 
 describe('admin earnings report', () => {
+  it('selects only columns present in the production rentals, matches, and booking request schemas', async () => {
+    FakeQuery.selections = [];
+    const report = await getAdminEarningsReport(fakeClient(), filters);
+
+    expect(report.rows).toHaveLength(4);
+    expect(FakeQuery.selections.find((query) => query.table === 'rentals')?.columns).not.toContain('guest_total_cents');
+    expect(FakeQuery.selections.find((query) => query.table === 'booking_matches')?.columns).not.toContain('owner_founding_bonus_per_point_cents');
+    expect(FakeQuery.selections.find((query) => query.table === 'booking_requests')?.columns).not.toContain('booking_request_number');
+    expect(findRow(report, 'BK-b-ready').guestBookingCents).toBe(78000);
+    expect(findRow(report, 'BK-b-ready').foundersBonusCents).toBe(5200);
+  });
+
   it('uses locked Ready Stay snapshots once and matches the 26 point example', async () => {
     const report = await getAdminEarningsReport(fakeClient(), filters);
-    const row = findRow(report, 'R-001');
+    const row = findRow(report, 'BK-b-ready');
     expect(report.rows.filter((item) => item.rentalId === 'r-ready')).toHaveLength(1);
     expect(row.type).toBe('Ready Stay');
     expect(row.ownerBasePayoutCents).toBe(59800);
@@ -92,7 +105,7 @@ describe('admin earnings report', () => {
 
   it('shows a non-Founder as zero only when the stored bonus snapshot is zero', async () => {
     const report = await getAdminEarningsReport(fakeClient(), filters);
-    const row = findRow(report, 'R-002');
+    const row = findRow(report, 'BK-b-regula');
     expect(row.foundersBonusCents).toBe(0);
     expect(row.guestCollectedCents).toBe(5000);
     expect(row.recordedRefundsCents).toBe(2000);
@@ -111,14 +124,14 @@ describe('admin earnings report', () => {
     expect(cadReport.undatedEvents.map((event) => event.eventId)).toEqual(['e-cad-undated']);
     expect(cadReport.undatedEvents[0].transactionDate).toBeNull();
     expect(cadReport.undatedEvents[0].dataQualityFlags).toContain('payment_date_unavailable');
-    expect(findRow(cadReport, 'R-004').guestCollectedCents).toBe(30000); // Reservation history remains lifetime; dated period still excludes the out-of-range payment.
+    expect(findRow(cadReport, 'BK-b-cad').guestCollectedCents).toBe(30000); // Reservation history remains lifetime; dated period still excludes the out-of-range payment.
     expect(cadReport.eventTotals).toEqual([{ currency: 'CAD', amountCents: 10000, includedRecords: 1, excludedRecords: 0 }]);
-    expect(findRow(cadReport, 'R-004').ownerObligationCents).toBeNull();
+    expect(findRow(cadReport, 'BK-b-cad').ownerObligationCents).toBeNull();
   });
 
   it('does not count booking status as payment and keeps cancellations and incomplete snapshots explicit', async () => {
     const report = await getAdminEarningsReport(fakeClient(), filters);
-    const row = findRow(report, 'R-003');
+    const row = findRow(report, 'BK-b-cancel');
     expect(row.status).toContain('cancelled');
     expect(row.guestCollectedCents).toBeNull();
     expect(row.paymentStatus).toBe('Payment data unavailable');
@@ -130,8 +143,8 @@ describe('admin earnings report', () => {
 
   it('keeps period cash movements separate from projected margin and tax split', async () => {
     const report = await getAdminEarningsReport(fakeClient(), filters);
-    expect(findRow(report, 'R-001').projectedMarginCents).toBe(13000);
-    expect(findRow(report, 'R-001').recordedCashNetCents).toBe(61000);
+    expect(findRow(report, 'BK-b-ready').projectedMarginCents).toBe(13000);
+    expect(findRow(report, 'BK-b-ready').recordedCashNetCents).toBe(61000);
     const event = report.events.find((item) => item.eventId === 'e-balance')!;
     expect(event.cashMovementCents).toBe(48000);
     expect(event.taxSplitCents).toBe(3000);

@@ -12,7 +12,7 @@ type RentalRecord = {
   id: string; match_id: string | null; owner_user_id: string | null;
   resort_id: string | null; resort_code: string | null; check_in: string | null; check_out: string | null;
   points_required: number | null; status: string | null; rental_amount_cents: number | null;
-  guest_total_cents: number | null; owner_base_rate_per_point_cents: number | null;
+  owner_base_rate_per_point_cents: number | null;
   owner_premium_per_point_cents: number | null; owner_founding_bonus_per_point_cents: number | null;
   owner_total_cents: number | null; owner_rate_per_point_cents: number | null;
 };
@@ -26,11 +26,11 @@ type ReadyStayRecord = {
 type BookingRecord = {
   id: string; status: string | null; check_in: string | null; check_out: string | null;
   guest_total_cents: number | null; guest_total_cents_final: number | null; est_cash: number | null;
-  deposit_currency: string | null; primary_resort_id: string | null; booking_request_number: string | null;
+  deposit_currency: string | null; primary_resort_id: string | null;
 };
 type MatchRecord = {
   id: string; booking_id: string; owner_total_cents: number | null;
-  owner_base_rate_per_point_cents: number | null; owner_founding_bonus_per_point_cents?: number | null;
+  owner_base_rate_per_point_cents: number | null;
   owner_rate_per_point_cents: number | null;
 };
 type TransactionRecord = {
@@ -160,7 +160,7 @@ function statusMatches(row: EarningsReservation, status: string) {
 
 export async function getAdminEarningsReport(client: SupabaseClient, filters: EarningsFilters): Promise<AdminEarningsReport> {
   const [rentals, readyStays] = await Promise.all([
-    allRows<RentalRecord>((from, to) => client.from('rentals').select('id, match_id, owner_user_id, resort_id, resort_code, check_in, check_out, points_required, status, rental_amount_cents, guest_total_cents, owner_base_rate_per_point_cents, owner_premium_per_point_cents, owner_founding_bonus_per_point_cents, owner_total_cents, owner_rate_per_point_cents').order('id').range(from, to)),
+    allRows<RentalRecord>((from, to) => client.from('rentals').select('id, match_id, owner_user_id, resort_id, resort_code, check_in, check_out, points_required, status, rental_amount_cents, owner_base_rate_per_point_cents, owner_premium_per_point_cents, owner_founding_bonus_per_point_cents, owner_total_cents, owner_rate_per_point_cents').order('id').range(from, to)),
     allRows<ReadyStayRecord>((from, to) => client.from('ready_stays').select('id, rental_id, resort_id, check_in, check_out, points, status, verification_status, booking_request_id, sold_booking_request_id, founding_bonus_per_point_cents, owner_price_per_point_cents, guest_price_per_point_cents, is_test_listing, updated_at').order('id').range(from, to)),
   ]);
   const includedReadyStays = readyStays.filter((row) => !row.is_test_listing);
@@ -174,7 +174,7 @@ export async function getAdminEarningsReport(client: SupabaseClient, filters: Ea
 
   const matchIds = [...new Set(rentals.map((row) => row.match_id).filter((id): id is string => Boolean(id)))];
   const readyBookingIds = includedReadyStays.flatMap((row) => [row.sold_booking_request_id, row.booking_request_id].filter((id): id is string => Boolean(id)));
-  const matches = await rowsForIds<MatchRecord>(matchIds, (ids, from, to) => client.from('booking_matches').select('id, booking_id, owner_total_cents, owner_base_rate_per_point_cents, owner_founding_bonus_per_point_cents, owner_rate_per_point_cents').in('id', ids).range(from, to));
+  const matches = await rowsForIds<MatchRecord>(matchIds, (ids, from, to) => client.from('booking_matches').select('id, booking_id, owner_total_cents, owner_base_rate_per_point_cents, owner_rate_per_point_cents').in('id', ids).range(from, to));
   const matchById = new Map(matches.map((row) => [row.id, row]));
   const bookingIds = [...new Set([...readyBookingIds, ...matches.map((row) => row.booking_id)])];
   const matchesByBooking = new Map<string, MatchRecord[]>();
@@ -183,7 +183,7 @@ export async function getAdminEarningsReport(client: SupabaseClient, filters: Ea
     list.push(match);
     matchesByBooking.set(match.booking_id, list);
   }
-  const bookings = await rowsForIds<BookingRecord>(bookingIds, (ids, from, to) => client.from('booking_requests').select('id, status, check_in, check_out, guest_total_cents, guest_total_cents_final, est_cash, deposit_currency, primary_resort_id, booking_request_number').in('id', ids).range(from, to));
+  const bookings = await rowsForIds<BookingRecord>(bookingIds, (ids, from, to) => client.from('booking_requests').select('id, status, check_in, check_out, guest_total_cents, guest_total_cents_final, est_cash, deposit_currency, primary_resort_id').in('id', ids).range(from, to));
   const bookingById = new Map(bookings.map((row) => [row.id, row]));
   const resortIds = [...new Set([...rentals.map((row) => row.resort_id), ...includedReadyStays.map((row) => row.resort_id), ...bookings.map((row) => row.primary_resort_id)].filter((id): id is string => Boolean(id)))];
   const resorts = await rowsForIds<{ id: string; name: string; slug: string | null }>(resortIds, (ids, from, to) => client.from('resorts').select('id, name, slug').in('id', ids).range(from, to));
@@ -277,7 +277,7 @@ export async function getAdminEarningsReport(client: SupabaseClient, filters: Ea
     const baseRate = stay
       ? rental?.owner_base_rate_per_point_cents ?? stay.owner_price_per_point_cents
       : rental?.owner_base_rate_per_point_cents ?? linkedMatch?.owner_base_rate_per_point_cents ?? null;
-    const bonusRate = stay?.founding_bonus_per_point_cents ?? rental?.owner_founding_bonus_per_point_cents ?? linkedMatch?.owner_founding_bonus_per_point_cents ?? null;
+    const bonusRate = stay?.founding_bonus_per_point_cents ?? rental?.owner_founding_bonus_per_point_cents ?? null;
     let obligation = rental?.owner_total_cents ?? rental?.rental_amount_cents ?? linkedMatch?.owner_total_cents ?? null;
     if (stay && points != null && baseRate != null && bonusRate != null) {
       const existing = calculateReadyStayPayoutBreakdown({
@@ -291,7 +291,7 @@ export async function getAdminEarningsReport(client: SupabaseClient, filters: Ea
     const basePayout = ownerCurrencyConsistent && points != null && baseRate != null ? points * baseRate : null;
     const bonus = ownerCurrencyConsistent && points != null && bonusRate != null ? points * bonusRate : null;
     if (!ownerCurrencyConsistent) obligation = null;
-    const bookingAmount = booking?.guest_total_cents_final ?? booking?.guest_total_cents ?? rental?.guest_total_cents ?? (stay && !bookingId ? stay.points * stay.guest_price_per_point_cents : null);
+    const bookingAmount = booking?.guest_total_cents_final ?? booking?.guest_total_cents ?? (stay && !bookingId ? stay.points * stay.guest_price_per_point_cents : null);
     const hasGuestRefunded = txns.some((row) => row.direction === 'in' && GUEST_TYPES.has(row.txn_type ?? '') && row.status === 'refunded');
     const guestPaidRows = txns.filter((row) => row.direction === 'in' && GUEST_TYPES.has(row.txn_type ?? '') && row.status === 'succeeded');
     const refundRows = txns.filter((row) => row.direction === 'out' && GUEST_TYPES.has(row.txn_type ?? '') && row.status === 'succeeded');
@@ -342,8 +342,7 @@ export async function getAdminEarningsReport(client: SupabaseClient, filters: Ea
               : guestCollected === bookingAmount ? 'Collected in full' : 'Over-collected';
     if (stay && !bookingId) flags.add('ready_stay_listing_projection');
     const status = stay ? `${stay.status}${stay.verification_status ? ` · ${stay.verification_status}` : ''}` : [rental?.status, booking?.status].filter(Boolean).join(' · ') || 'Status unavailable';
-    const bookingNumber = booking?.booking_request_number;
-    const reservationRef = bookingNumber || (bookingId ? `BK-${bookingId.slice(0, 8)}` : stay ? `RS-${stay.id.slice(0, 8)}` : `RN-${rental?.id.slice(0, 8) ?? 'unknown'}`);
+    const reservationRef = bookingId ? `BK-${bookingId.slice(0, 8)}` : stay ? `RS-${stay.id.slice(0, 8)}` : `RN-${rental?.id.slice(0, 8) ?? 'unknown'}`;
     const detailHref = matchId ? `/admin/matching/${matchId}` : stay ? '/admin/ready-stays' : '/admin/payouts';
     if (currencies.size > 1) flags.add('mixed_currency_events');
     return {
