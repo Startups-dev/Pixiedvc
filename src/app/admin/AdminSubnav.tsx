@@ -5,6 +5,7 @@ type AdminSubnavProps = {
     | 'inbox'
     | 'matching'
     | 'ledger'
+    | 'earnings'
     | 'affiliates'
     | 'affiliate-applications'
     | 'analytics'
@@ -20,6 +21,7 @@ const items = [
   { key: 'affiliate-applications', label: 'Affiliate Applications', href: '/admin/affiliates/applications' },
   { key: 'analytics', label: 'Analytics', href: '/admin/analytics' },
   { key: 'ledger', label: 'Finance Ledger', href: '/admin/reports/ledger' },
+  { key: 'earnings', label: 'Earnings Report', href: '/admin/reports/earnings' },
   { key: 'liquidation-opportunities', label: 'Liquidation Opportunities', href: '/admin/liquidation-opportunities' },
   { key: 'platform-tools', label: 'Platform Tools', href: '/admin/platform-tools' },
 ] as const;
