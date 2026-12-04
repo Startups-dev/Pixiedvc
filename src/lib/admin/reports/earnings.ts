@@ -21,7 +21,7 @@ type ReadyStayRecord = {
   points: number; status: string; verification_status: string | null; booking_request_id: string | null;
   sold_booking_request_id: string | null; founding_bonus_per_point_cents: number | null;
   owner_price_per_point_cents: number; guest_price_per_point_cents: number; is_test_listing: boolean | null;
-  updated_at: string | null;
+  verification_submitted_at: string | null; updated_at: string | null;
 };
 type BookingRecord = {
   id: string; status: string | null; check_in: string | null; check_out: string | null;
@@ -54,6 +54,8 @@ export type EarningsReservation = {
   status: string;
   paymentStatus: string;
   currency: string;
+  earningTreatment: 'recorded' | 'listing_estimate';
+  estimateCurrency: string | null;
   detailHref: string;
   guestBookingCents: number | null;
   guestCollectedCents: number | null;
@@ -68,6 +70,11 @@ export type EarningsReservation = {
   affiliateCommissionCents: number | null;
   affiliateCommissionCurrency: 'USD';
   projectedMarginCents: number | null;
+  estimatedGuestPriceCents: number | null;
+  estimatedOwnerBasePayoutCents: number | null;
+  estimatedFoundersBonusCents: number | null;
+  estimatedOwnerPayoutCents: number | null;
+  estimatedMarginCents: number | null;
   dataQualityFlags: string[];
 };
 
@@ -91,7 +98,7 @@ export type EarningsEvent = {
   dataQualityFlags: string[];
 };
 
-export type CurrencyTotal = { currency: string; amountCents: number; includedRecords: number; excludedRecords: number };
+export type CurrencyTotal = { currency: string; amountCents: number | null; includedRecords: number; excludedRecords: number };
 export type AdminEarningsReport = {
   rows: EarningsReservation[];
   reservationTotals: Record<string, CurrencyTotal[]>;
@@ -132,15 +139,30 @@ async function rowsForIds<T>(ids: string[], query: (ids: string[], from: number,
 function amountByCurrency<T>(rows: T[], getCurrency: (row: T) => string, getAmount: (row: T) => number | null) {
   const grouped = new Map<string, CurrencyTotal>();
   for (const row of rows) {
-    const currency = getCurrency(row);
+    const rawCurrency = getCurrency(row).toUpperCase();
+    const currency = isCurrencyCode(rawCurrency) ? rawCurrency : 'Currency unavailable';
     const amount = getAmount(row);
-    const entry = grouped.get(currency) ?? { currency, amountCents: 0, includedRecords: 0, excludedRecords: 0 };
-    if (amount == null || !Number.isSafeInteger(amount)) entry.excludedRecords += 1;
-    else { entry.amountCents += amount; entry.includedRecords += 1; }
+    const entry = grouped.get(currency) ?? { currency, amountCents: null, includedRecords: 0, excludedRecords: 0 };
+    if (currency === 'Currency unavailable' || amount == null || !Number.isSafeInteger(amount)) entry.excludedRecords += 1;
+    else { entry.amountCents = (entry.amountCents ?? 0) + amount; entry.includedRecords += 1; }
     grouped.set(currency, entry);
   }
   return [...grouped.values()].sort((a, b) => a.currency.localeCompare(b.currency));
 }
+
+function isCurrencyCode(value: string) {
+  if (!/^[A-Z]{3}$/.test(value)) return false;
+  try {
+    new Intl.NumberFormat('en-US', { style: 'currency', currency: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Ready Stay listing amounts use USD under the existing pricing/UI rule (pricingEngine + Ready Stay admin formatters).
+const READY_STAY_LISTING_CURRENCY = 'USD';
+const SUBMITTED_READY_STAY_STATUSES = new Set(['proof_uploaded', 'submitted', 'approved', 'rejected']);
 
 function decimalUsdToCents(value: number | string | null) {
   if (value == null || !/^-?\d+(?:\.\d{1,2})?$/.test(String(value))) return null;
@@ -161,7 +183,7 @@ function statusMatches(row: EarningsReservation, status: string) {
 export async function getAdminEarningsReport(client: SupabaseClient, filters: EarningsFilters): Promise<AdminEarningsReport> {
   const [rentals, readyStays] = await Promise.all([
     allRows<RentalRecord>((from, to) => client.from('rentals').select('id, match_id, owner_user_id, resort_id, resort_code, check_in, check_out, points_required, status, rental_amount_cents, owner_base_rate_per_point_cents, owner_premium_per_point_cents, owner_founding_bonus_per_point_cents, owner_total_cents, owner_rate_per_point_cents').order('id').range(from, to)),
-    allRows<ReadyStayRecord>((from, to) => client.from('ready_stays').select('id, rental_id, resort_id, check_in, check_out, points, status, verification_status, booking_request_id, sold_booking_request_id, founding_bonus_per_point_cents, owner_price_per_point_cents, guest_price_per_point_cents, is_test_listing, updated_at').order('id').range(from, to)),
+    allRows<ReadyStayRecord>((from, to) => client.from('ready_stays').select('id, rental_id, resort_id, check_in, check_out, points, status, verification_status, verification_submitted_at, booking_request_id, sold_booking_request_id, founding_bonus_per_point_cents, owner_price_per_point_cents, guest_price_per_point_cents, is_test_listing, updated_at').order('id').range(from, to)),
   ]);
   const includedReadyStays = readyStays.filter((row) => !row.is_test_listing);
   const readyByRental = new Map<string, ReadyStayRecord[]>();
@@ -262,9 +284,16 @@ export async function getAdminEarningsReport(client: SupabaseClient, filters: Ea
     const linkedMatch = matchId ? matchById.get(matchId) : bookingId ? matchesByBooking.get(bookingId)?.[0] : null;
     const txns = transactionsByRow.get(id) ?? [];
     const flags = new Set<string>();
+    const submittedUnsoldReadyStay = Boolean(
+      stay && !stay.sold_booking_request_id && stay.status !== 'sold' &&
+      (stay.verification_submitted_at || (stay.verification_status && SUBMITTED_READY_STAY_STATUSES.has(stay.verification_status))),
+    );
+    const earningTreatment = submittedUnsoldReadyStay ? 'listing_estimate' : 'recorded';
+    if (submittedUnsoldReadyStay) flags.add('unsold_ready_stay_listing_estimate_not_realized');
     if (stay && (readyByRental.get(stay.rental_id)?.length ?? 0) > 1) flags.add('duplicate_ready_stay_link_collapsed');
     const currencies = new Set(txns.map((row) => row.currency).filter((value): value is string => Boolean(value)).map((value) => value.toUpperCase()));
-    const currency = (booking?.deposit_currency ?? (currencies.size === 1 ? [...currencies][0] : 'UNKNOWN')).toUpperCase();
+    const resolvedCurrency = (booking?.deposit_currency ?? (currencies.size === 1 ? [...currencies][0] : 'UNKNOWN')).toUpperCase();
+    const currency = isCurrencyCode(resolvedCurrency) ? resolvedCurrency : 'UNKNOWN';
     if (currencies.size > 1 || (currencies.size === 1 && !currencies.has(currency))) flags.add('mixed_currency_events');
     if (currency !== 'USD' && rental && rental.owner_total_cents != null) flags.add('owner_snapshot_currency_unrecorded_usd_assumption');
     const rowCurrencyConsistent = currency !== 'UNKNOWN' && currencies.size <= 1 && (!currencies.size || currencies.has(currency));
@@ -274,24 +303,21 @@ export async function getAdminEarningsReport(client: SupabaseClient, filters: Ea
     const stayStart = stay?.check_in ?? booking?.check_in ?? rental?.check_in ?? null;
     const stayEnd = stay?.check_out ?? booking?.check_out ?? rental?.check_out ?? null;
     const points = stay?.points ?? rental?.points_required ?? null;
-    const baseRate = stay
-      ? rental?.owner_base_rate_per_point_cents ?? stay.owner_price_per_point_cents
-      : rental?.owner_base_rate_per_point_cents ?? linkedMatch?.owner_base_rate_per_point_cents ?? null;
-    const bonusRate = stay?.founding_bonus_per_point_cents ?? rental?.owner_founding_bonus_per_point_cents ?? null;
+    const baseRate = rental?.owner_base_rate_per_point_cents ?? linkedMatch?.owner_base_rate_per_point_cents ?? null;
+    const bonusRate = rental?.owner_founding_bonus_per_point_cents ?? stay?.founding_bonus_per_point_cents ?? null;
     let obligation = rental?.owner_total_cents ?? rental?.rental_amount_cents ?? linkedMatch?.owner_total_cents ?? null;
-    if (stay && points != null && baseRate != null && bonusRate != null) {
-      const existing = calculateReadyStayPayoutBreakdown({
-        points, ownerBaseRatePerPointCents: baseRate, foundingBonusPerPointCents: bonusRate,
+    const basePayout = !submittedUnsoldReadyStay && ownerCurrencyConsistent && points != null && baseRate != null ? points * baseRate : null;
+    const bonus = !submittedUnsoldReadyStay && ownerCurrencyConsistent && points != null && bonusRate != null ? points * bonusRate : null;
+    const estimateBreakdown = submittedUnsoldReadyStay && stay && points != null
+      ? calculateReadyStayPayoutBreakdown({
+        points,
+        ownerBaseRatePerPointCents: stay.owner_price_per_point_cents,
+        foundingBonusPerPointCents: stay.founding_bonus_per_point_cents,
         guestPricePerPointCents: stay.guest_price_per_point_cents,
-        lockedOwnerTotalRatePerPointCents: rental?.owner_rate_per_point_cents ?? linkedMatch?.owner_rate_per_point_cents,
-        lockedOwnerTotalCents: obligation,
-      });
-      obligation = existing.ownerTotalCents;
-    }
-    const basePayout = ownerCurrencyConsistent && points != null && baseRate != null ? points * baseRate : null;
-    const bonus = ownerCurrencyConsistent && points != null && bonusRate != null ? points * bonusRate : null;
+      })
+      : null;
     if (!ownerCurrencyConsistent) obligation = null;
-    const bookingAmount = booking?.guest_total_cents_final ?? booking?.guest_total_cents ?? (stay && !bookingId ? stay.points * stay.guest_price_per_point_cents : null);
+    const bookingAmount = submittedUnsoldReadyStay ? null : booking?.guest_total_cents_final ?? booking?.guest_total_cents ?? null;
     const hasGuestRefunded = txns.some((row) => row.direction === 'in' && GUEST_TYPES.has(row.txn_type ?? '') && row.status === 'refunded');
     const guestPaidRows = txns.filter((row) => row.direction === 'in' && GUEST_TYPES.has(row.txn_type ?? '') && row.status === 'succeeded');
     const refundRows = txns.filter((row) => row.direction === 'out' && GUEST_TYPES.has(row.txn_type ?? '') && row.status === 'succeeded');
@@ -348,11 +374,16 @@ export async function getAdminEarningsReport(client: SupabaseClient, filters: Ea
     return {
       reservationRef, bookingId, rentalId: rental?.id ?? null, readyStayId: stay?.id ?? null, matchId,
       type: stay ? 'Ready Stay' : 'Rental', resort: stay ? (resortById.get(stay.resort_id) ?? 'Resort unavailable') : rental?.resort_id ? (resortById.get(rental.resort_id) ?? rental.resort_code ?? 'Resort unavailable') : rental?.resort_code ?? (booking?.primary_resort_id ? resortById.get(booking.primary_resort_id) ?? 'Resort unavailable' : 'Resort unavailable'),
-      stayStart, stayEnd, status, paymentStatus: guestPaymentStatus, currency, detailHref,
+      stayStart, stayEnd, status, paymentStatus: submittedUnsoldReadyStay ? 'Submitted · not sold · estimate only' : guestPaymentStatus, currency, earningTreatment, estimateCurrency: estimateBreakdown ? READY_STAY_LISTING_CURRENCY : null, detailHref,
       guestBookingCents: bookingAmount, guestCollectedCents: guestCollected, recordedRefundsCents: refunds,
       ownerBasePayoutCents: basePayout, foundersBonusCents: bonus, ownerObligationCents: obligation,
       ownerPaymentsCents: ownerPayments, ownerRemainingCents: remaining, recordedCashNetCents: recordedCashNet, processingFeesCents: null,
       affiliateCommissionCents: affiliateCommission, affiliateCommissionCurrency: 'USD', projectedMarginCents: projectedMargin,
+      estimatedGuestPriceCents: estimateBreakdown?.guestTotalCents ?? null,
+      estimatedOwnerBasePayoutCents: estimateBreakdown?.ownerBaseTotalCents ?? null,
+      estimatedFoundersBonusCents: estimateBreakdown?.foundingBonusTotalCents ?? null,
+      estimatedOwnerPayoutCents: estimateBreakdown?.ownerTotalCents ?? null,
+      estimatedMarginCents: estimateBreakdown?.hannaMarginAfterBonusCents ?? null,
       dataQualityFlags: [...flags].sort(),
     };
   });

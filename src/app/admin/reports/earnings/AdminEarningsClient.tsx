@@ -10,14 +10,23 @@ const PER_PAGE = 25;
 const EMPTY_RESERVATIONS: EarningsReservation[] = [];
 const EMPTY_EVENTS: EarningsEvent[] = [];
 
+function isCurrencyCode(currency: string) {
+  if (!/^[A-Z]{3}$/.test(currency)) return false;
+  try {
+    new Intl.NumberFormat('en-US', { style: 'currency', currency });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function formatMoney(cents: number | null, currency: string) {
   if (cents == null) return 'Unavailable';
-  const amount = (cents / 100).toFixed(2);
-  if (!/^[A-Z]{3}$/.test(currency)) return `${currency} ${amount}`;
+  if (!isCurrencyCode(currency)) return 'Currency unavailable';
   try {
     return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(cents / 100);
   } catch {
-    return `${currency} ${amount}`;
+    return 'Currency unavailable';
   }
 }
 
@@ -33,18 +42,26 @@ function TotalLines({ totals }: { totals: AdminEarningsReport['reservationTotals
   if (!totals?.length) return <span>Unavailable</span>;
   return <span className="space-y-1">{totals.map((total) => (
     <span className="block" key={total.currency}>
-      {formatMoney(total.amountCents, total.currency)}
-      <span className="ml-2 text-xs font-normal text-[#8e8ea0]">
-        {total.includedRecords} included · {total.excludedRecords} unavailable
+      {total.includedRecords === 0 ? 'Unavailable' : total.excludedRecords > 0 ? 'Known subtotal: ' : ''}{total.includedRecords > 0 ? formatMoney(total.amountCents, total.currency) : ''}
+      <span className="ml-2 text-xs font-normal text-[#b4b4b4]">
+        {total.includedRecords} known · {total.excludedRecords} unavailable
       </span>
     </span>
   ))}</span>;
 }
 
+function DataQualityDetails({ flags }: { flags: string[] }) {
+  if (!flags.length) return <span>—</span>;
+  return <details className="max-w-full">
+    <summary className="cursor-pointer whitespace-nowrap text-amber-200">Data quality ({flags.length})</summary>
+    <ul className="mt-2 space-y-1 text-amber-100">{flags.map((flag) => <li key={flag}>{readableFlag(flag)}</li>)}</ul>
+  </details>;
+}
+
 function ReservationCard({ row }: { row: EarningsReservation }) {
   const line = (label: string, value: number | null, currency = row.currency) => (
     <div className="flex justify-between gap-3 border-b border-[#3a3a3a] py-1.5 last:border-0">
-      <dt className="text-[#8e8ea0]">{label}</dt><dd className="text-right text-[#ececec]">{formatMoney(value, currency)}</dd>
+      <dt className="text-[#b4b4b4]">{label}</dt><dd className="text-right text-[#ececec]">{formatMoney(value, currency)}</dd>
     </div>
   );
   return <article className="rounded-2xl border border-[#3a3a3a] bg-[#2a2a2a] p-4" data-testid="earnings-reservation-card">
@@ -68,7 +85,17 @@ function ReservationCard({ row }: { row: EarningsReservation }) {
       {line('Projected reservation margin · before fees, commissions, taxes, and refunds', row.projectedMarginCents)}
       {line('Recorded net cash movement (all time)', row.recordedCashNetCents)}
     </dl>
-    {row.dataQualityFlags.length ? <p className="mt-2 text-xs text-amber-200">Data flags: {row.dataQualityFlags.map(readableFlag).join('; ')}</p> : null}
+    {row.earningTreatment === 'listing_estimate' ? <section className="mt-4 rounded-xl border border-amber-900/70 bg-[#222] p-3" aria-label="Ready Stay listing estimate">
+      <h3 className="text-sm font-semibold text-[#f0cf77]">Submitted listing estimate · not sold or realized · {row.estimateCurrency === 'USD' ? 'USD' : 'Currency unavailable'}</h3>
+      <dl className="mt-2 text-sm">
+        {line('Estimated guest price', row.estimatedGuestPriceCents, row.estimateCurrency ?? 'UNKNOWN')}
+        {line('Estimated owner base payout', row.estimatedOwnerBasePayoutCents, row.estimateCurrency ?? 'UNKNOWN')}
+        {line('Estimated Founders bonus', row.estimatedFoundersBonusCents, row.estimateCurrency ?? 'UNKNOWN')}
+        {line('Estimated owner payout', row.estimatedOwnerPayoutCents, row.estimateCurrency ?? 'UNKNOWN')}
+        {line('Estimated margin · before fees, commissions, taxes, and refunds', row.estimatedMarginCents, row.estimateCurrency ?? 'UNKNOWN')}
+      </dl>
+    </section> : null}
+    {row.dataQualityFlags.length ? <div className="mt-3 text-xs"><DataQualityDetails flags={row.dataQualityFlags} /></div> : null}
   </article>;
 }
 
@@ -109,18 +136,21 @@ export default function AdminEarningsClient() {
   const periodTotals = useMemo(() => {
     const map = new Map<string, { incoming: number; outgoing: number; net: number; known: number; unavailable: number }>();
     for (const event of eventRows) {
-      const total = map.get(event.currency) ?? { incoming: 0, outgoing: 0, net: 0, known: 0, unavailable: 0 };
-      if (event.cashMovementCents == null) total.unavailable += 1;
+      const currency = isCurrencyCode(event.currency) ? event.currency : 'Currency unavailable';
+      const total = map.get(currency) ?? { incoming: 0, outgoing: 0, net: 0, known: 0, unavailable: 0 };
+      if (currency === 'Currency unavailable' || event.cashMovementCents == null) total.unavailable += 1;
       else {
         total.net += event.cashMovementCents;
         total.known += 1;
         if (event.cashMovementCents > 0) total.incoming += event.cashMovementCents;
         if (event.cashMovementCents < 0) total.outgoing += -event.cashMovementCents;
       }
-      map.set(event.currency, total);
+      map.set(currency, total);
     }
     return [...map.entries()].sort(([a], [b]) => a.localeCompare(b));
   }, [eventRows]);
+  const periodAmountLabel = (amount: number, total: { known: number; unavailable: number }, currency: string) =>
+    total.known === 0 ? 'Unavailable' : total.unavailable > 0 ? `Known subtotal: ${formatMoney(amount, currency)}` : formatMoney(amount, currency);
 
   function updateFilter(key: keyof EarningsFilters, value: string) {
     setReservationPage(0); setEventPage(0); setFilters((current) => ({ ...current, [key]: value }));
@@ -128,7 +158,7 @@ export default function AdminEarningsClient() {
 
   const updateSummary = (key: string, label: string) => (
     <div key={key} className="rounded-2xl border border-[#3a3a3a] bg-[#2a2a2a] p-4">
-      <dt className="text-xs uppercase tracking-[0.15em] text-[#8e8ea0]">{label}</dt>
+      <dt className="text-xs uppercase tracking-[0.15em] text-[#c8c8d0]">{label}</dt>
       <dd className="mt-2 text-sm font-semibold text-[#ececec]"><TotalLines totals={report?.reservationTotals[key]} /></dd>
     </div>
   );
@@ -137,7 +167,7 @@ export default function AdminEarningsClient() {
     <section className="rounded-3xl border border-[#3a3a3a] bg-[#2f2f2f] p-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div><p className="text-xs uppercase tracking-[0.3em] text-[#8e8ea0]">Admin · Finance</p>
-          <h1 className="mt-1 text-2xl font-semibold text-[#ececec]">Earnings report</h1>
+          <h1 className="mt-1 text-2xl font-semibold text-white">Earnings report</h1>
           <p className="mt-1 max-w-3xl text-sm text-[#b4b4b4]">Reservation summaries show locked values and recorded payments. Projected reservation margin is guest booking amount minus total owner obligation, before fees, commissions, taxes, and refunds; it is not final earnings or cash received.</p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -149,7 +179,7 @@ export default function AdminEarningsClient() {
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <label className="text-xs uppercase tracking-[0.15em] text-[#8e8ea0]">Start date (UTC)<input type="date" value={filters.start} onChange={(event) => updateFilter('start', event.target.value)} className="mt-1 block w-full rounded-xl border border-[#3a3a3a] bg-[#212121] px-3 py-2 text-sm text-[#ececec]" /></label>
         <label className="text-xs uppercase tracking-[0.15em] text-[#8e8ea0]">End date (UTC)<input type="date" value={filters.end} onChange={(event) => updateFilter('end', event.target.value)} className="mt-1 block w-full rounded-xl border border-[#3a3a3a] bg-[#212121] px-3 py-2 text-sm text-[#ececec]" /></label>
-        <label className="text-xs uppercase tracking-[0.15em] text-[#8e8ea0]">Currency<select value={filters.currency} onChange={(event) => updateFilter('currency', event.target.value)} className="mt-1 block w-full rounded-xl border border-[#3a3a3a] bg-[#212121] px-3 py-2 text-sm text-[#ececec]"><option value="all">All currencies</option>{report?.availableCurrencies.map((currency) => <option key={currency}>{currency}</option>)}</select></label>
+        <label className="text-xs uppercase tracking-[0.15em] text-[#8e8ea0]">Currency<select value={filters.currency} onChange={(event) => updateFilter('currency', event.target.value)} className="mt-1 block w-full rounded-xl border border-[#3a3a3a] bg-[#212121] px-3 py-2 text-sm text-[#ececec]"><option value="all">All currencies</option>{report?.availableCurrencies.map((currency) => <option key={currency} value={currency}>{isCurrencyCode(currency) ? currency : 'Currency unavailable'}</option>)}</select></label>
         <label className="text-xs uppercase tracking-[0.15em] text-[#8e8ea0]">Reservation / payment status<select value={filters.status} onChange={(event) => updateFilter('status', event.target.value)} className="mt-1 block w-full rounded-xl border border-[#3a3a3a] bg-[#212121] px-3 py-2 text-sm text-[#ececec]"><option value="all">All statuses</option>{report?.statusOptions.map((status) => <option key={status}>{status}</option>)}</select></label>
       </div>
       <p className="mt-3 text-xs text-[#8e8ea0]">Date basis: reservation summaries use stay check-in date; transaction cash-period totals use verified paid_at timestamps only. Records without a valid paid_at are excluded from dated cash totals and listed separately as undated. Date filters use UTC calendar days. Reservation totals and transaction-period cash totals are separate.</p>
@@ -159,7 +189,7 @@ export default function AdminEarningsClient() {
 
     {report ? <>
       <section aria-label="Reservation totals for full filtered result">
-        <h2 className="mb-2 text-lg font-semibold text-[#ececec]">Reservation summary totals · all filtered rows, all pages</h2>
+        <h2 className="mb-2 text-lg font-semibold text-white">Reservation summary totals · all filtered rows, all pages</h2>
         <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {updateSummary('guestBookingCents', 'Guest booking amount')}
           {updateSummary('guestCollectedCents', 'Actual guest payments collected')}
@@ -178,16 +208,19 @@ export default function AdminEarningsClient() {
       </section>
 
       <section className="rounded-3xl border border-[#3a3a3a] bg-[#2f2f2f] p-5">
-        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold text-[#ececec]">Reservation financial summaries</h2><p className="text-xs text-[#8e8ea0]">Filtered by stay check-in date · {reservationRows.length} total records</p></div><Pagination page={reservationPage} pages={reservationPageCount} onChange={setReservationPage} /></div>
+        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold text-white">Reservation financial summaries</h2><p className="text-xs text-[#b4b4b4]">Filtered by stay check-in date · {reservationRows.length} total records</p></div><Pagination page={reservationPage} pages={reservationPageCount} onChange={setReservationPage} /></div>
         {reservationRows.length === 0 ? <p className="py-8 text-center text-sm text-[#b4b4b4]">No reservations match these filters.</p> : <>
           <div className="mt-4 grid gap-3 md:hidden">{visibleReservations.map((row) => <ReservationCard key={`${row.type}-${row.reservationRef}`} row={row} />)}</div>
-          <div className="mt-4 hidden overflow-x-auto md:block"><table className="min-w-[1500px] text-left text-xs">
-            <thead className="text-[10px] uppercase tracking-[0.15em] text-[#8e8ea0]"><tr>{['Reference / resort','Stay','Status','Guest amount','Collected','Refunds / reversals','Owner base','Founders bonus','Owner obligation','Owner paid','Owner due','Processing fees','Affiliate commission USD','Projected margin · before fees, commissions, taxes, and refunds','Recorded cash net','Data quality'].map((title) => <th key={title} className="border-b border-[#3a3a3a] px-3 py-3">{title}</th>)}</tr></thead>
+          <div className="mt-4 overflow-x-auto" tabIndex={0} role="region" aria-label="Reservation financial summaries table; scroll horizontally for all columns"><table className="min-w-[3000px] table-fixed text-left text-xs">
+            <colgroup>{['w-60','w-40','w-52',...Array(12).fill('w-40'),'w-80','w-64'].map((width,index) => <col key={index} className={width} />)}</colgroup>
+            <thead className="bg-[#242424] text-[11px] font-semibold uppercase tracking-[0.08em] text-[#d7d7df]"><tr>{['Reference / resort','Stay','Status','Guest amount','Collected','Refunds / reversals','Owner base','Founders bonus','Owner obligation','Owner paid','Owner due','Processing fees','Affiliate commission USD','Projected margin · before fees, commissions, taxes, and refunds','Recorded cash net','Listing estimate · not realized','Data quality'].map((title) => <th key={title} className="border-b border-[#50505a] px-3 py-3 align-bottom">{title}</th>)}</tr></thead>
             <tbody>{visibleReservations.map((row) => <tr key={`${row.type}-${row.reservationRef}`} className="border-b border-[#3a3a3a] align-top">
               <td className="px-3 py-3"><a href={row.detailHref} className="font-semibold text-[#ececec] underline-offset-2 hover:underline">{row.reservationRef}</a><p className="mt-1 text-[#8e8ea0]">{row.resort} · {row.type}</p></td>
               <td className="px-3 py-3 text-[#b4b4b4]">{row.stayStart ?? 'Unavailable'}<br />to {row.stayEnd ?? 'Unavailable'}</td><td className="px-3 py-3 text-[#b4b4b4]">{row.status}<br /><span className="text-[#8e8ea0]">{row.paymentStatus}</span></td>
-              {[row.guestBookingCents,row.guestCollectedCents,row.recordedRefundsCents,row.ownerBasePayoutCents,row.foundersBonusCents,row.ownerObligationCents,row.ownerPaymentsCents,row.ownerRemainingCents,row.processingFeesCents].map((amount,index) => <td key={index} className="px-3 py-3 text-[#ececec]">{formatMoney(amount,row.currency)}</td>)}
-              <td className="px-3 py-3">{formatMoney(row.affiliateCommissionCents,'USD')}</td><td className="px-3 py-3 font-semibold text-[#ececec]">{formatMoney(row.projectedMarginCents,row.currency)}</td><td className="px-3 py-3">{formatMoney(row.recordedCashNetCents,row.currency)}</td><td className="max-w-56 px-3 py-3 text-amber-200">{row.dataQualityFlags.map(readableFlag).join('; ') || '—'}</td>
+              {[row.guestBookingCents,row.guestCollectedCents,row.recordedRefundsCents,row.ownerBasePayoutCents,row.foundersBonusCents,row.ownerObligationCents,row.ownerPaymentsCents,row.ownerRemainingCents,row.processingFeesCents].map((amount,index) => <td key={index} className="whitespace-nowrap px-3 py-3 text-[#ececec]">{formatMoney(amount,row.currency)}</td>)}
+              <td className="whitespace-nowrap px-3 py-3">{formatMoney(row.affiliateCommissionCents,'USD')}</td><td className="whitespace-nowrap px-3 py-3 font-semibold text-[#ececec]">{formatMoney(row.projectedMarginCents,row.currency)}</td><td className="whitespace-nowrap px-3 py-3">{formatMoney(row.recordedCashNetCents,row.currency)}</td>
+              <td className="px-3 py-3 text-[#ececec]">{row.earningTreatment === 'listing_estimate' ? <ul className="space-y-1"><li>Guest: {formatMoney(row.estimatedGuestPriceCents,row.estimateCurrency ?? 'UNKNOWN')}</li><li>Owner base: {formatMoney(row.estimatedOwnerBasePayoutCents,row.estimateCurrency ?? 'UNKNOWN')}</li><li>Founders bonus: {formatMoney(row.estimatedFoundersBonusCents,row.estimateCurrency ?? 'UNKNOWN')}</li><li>Owner payout: {formatMoney(row.estimatedOwnerPayoutCents,row.estimateCurrency ?? 'UNKNOWN')}</li><li>Margin before costs: {formatMoney(row.estimatedMarginCents,row.estimateCurrency ?? 'UNKNOWN')}</li></ul> : '—'}</td>
+              <td className="px-3 py-3 text-xs"><DataQualityDetails flags={row.dataQualityFlags} /></td>
             </tr>)}</tbody>
           </table></div>
           <p className="mt-3 text-xs text-[#8e8ea0] md:hidden">The mobile cards contain every financial field; use the CSV for a complete accountant-friendly column export.</p>
@@ -195,16 +228,16 @@ export default function AdminEarningsClient() {
       </section>
 
       <section className="rounded-3xl border border-[#3a3a3a] bg-[#2f2f2f] p-5">
-        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold text-[#ececec]">Recorded transaction-period cash</h2><p className="text-xs text-[#8e8ea0]">Filtered by verified paid_at date · {eventRows.length} dated events; {report.undatedEventCount} undated events excluded</p></div><Pagination page={eventPage} pages={eventPageCount} onChange={setEventPage} /></div>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{periodTotals.map(([currency,total]) => <div key={currency} className="rounded-2xl border border-[#3a3a3a] bg-[#2a2a2a] p-3 text-sm"><p className="font-semibold text-[#ececec]">{currency} period net: {formatMoney(total.net,currency)}</p><p className="mt-1 text-xs text-[#8e8ea0]">In {formatMoney(total.incoming,currency)} · Out {formatMoney(total.outgoing,currency)} · {total.known} movements counted · {total.unavailable} events without a cash movement amount</p></div>)}</div>
-        <div className="mt-4 overflow-x-auto"><table className="min-w-[900px] text-left text-xs"><thead className="text-[10px] uppercase tracking-[0.15em] text-[#8e8ea0]"><tr>{['Event reference','Reservation','Date (UTC)','Direction / type','Status','Currency','Amount','Recorded cash movement','Platform split','Owner split','Tax split','Flags'].map((label) => <th key={label} className="border-b border-[#3a3a3a] px-3 py-3">{label}</th>)}</tr></thead>
+        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold text-white">Recorded transaction-period cash</h2><p className="text-xs text-[#b4b4b4]">Filtered by verified paid_at date · {eventRows.length} dated events; {report.undatedEventCount} undated events excluded</p></div><Pagination page={eventPage} pages={eventPageCount} onChange={setEventPage} /></div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{periodTotals.map(([currency,total]) => <div key={currency} className="rounded-2xl border border-[#3a3a3a] bg-[#2a2a2a] p-3 text-sm"><p className="font-semibold text-white">{currency} period net: {periodAmountLabel(total.net,total,currency)}</p><p className="mt-1 text-xs text-[#b4b4b4]">In {periodAmountLabel(total.incoming,total,currency)} · Out {periodAmountLabel(total.outgoing,total,currency)} · {total.known} movements counted · {total.unavailable} unavailable</p></div>)}</div>
+        <div className="mt-4 overflow-x-auto"><table className="min-w-[900px] text-left text-xs"><thead className="bg-[#242424] text-[11px] font-semibold uppercase tracking-[0.08em] text-[#d7d7df]"><tr>{['Event reference','Reservation','Date (UTC)','Direction / type','Status','Currency','Amount','Recorded cash movement','Platform split','Owner split','Tax split','Data quality'].map((label) => <th key={label} className="border-b border-[#50505a] px-3 py-3">{label}</th>)}</tr></thead>
           <tbody>{visibleEvents.map((event) => <EventRow key={event.eventId} event={event} />)}</tbody></table></div>
         <p className="mt-2 text-xs text-[#8e8ea0]">Transaction totals cover the complete filtered event set, not only the visible page. Only succeeded transactions with a valid paid_at timestamp contribute dated cash movements. Pending, failed, refunded-without-reversal, or otherwise unrecorded movements are excluded and counted as unavailable.</p>
       </section>
 
       <section className="rounded-3xl border border-[#3a3a3a] bg-[#2f2f2f] p-5">
-        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold text-[#ececec]">Undated transaction records</h2><p className="text-xs text-[#8e8ea0]">No valid paid_at timestamp · excluded from dated cash totals · {undatedEventRows.length} records matching currency and status filters</p></div><a href={exportHref('undated', filters)} className="rounded-full border border-[#3a3a3a] bg-[#212121] px-4 py-2 text-sm text-[#ececec] hover:border-[#6a6a6a]">Download undated CSV</a></div>
-        {undatedEventRows.length ? <div className="mt-4 overflow-x-auto"><table className="min-w-[900px] text-left text-xs"><thead className="text-[10px] uppercase tracking-[0.15em] text-[#8e8ea0]"><tr>{['Event reference','Reservation','Date (UTC)','Direction / type','Status','Currency','Amount','Recorded cash movement','Platform split','Owner split','Tax split','Flags'].map((label) => <th key={label} className="border-b border-[#3a3a3a] px-3 py-3">{label}</th>)}</tr></thead><tbody>{undatedEventRows.map((event) => <EventRow key={event.eventId} event={event} />)}</tbody></table></div> : <p className="py-5 text-sm text-[#b4b4b4]">No undated transaction records match these filters.</p>}
+        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold text-white">Undated transaction records</h2><p className="text-xs text-[#b4b4b4]">No valid paid_at timestamp · excluded from dated cash totals · {undatedEventRows.length} records matching currency and status filters</p></div><a href={exportHref('undated', filters)} className="rounded-full border border-[#3a3a3a] bg-[#212121] px-4 py-2 text-sm text-[#ececec] hover:border-[#6a6a6a]">Download undated CSV</a></div>
+        {undatedEventRows.length ? <div className="mt-4 overflow-x-auto"><table className="min-w-[900px] text-left text-xs"><thead className="bg-[#242424] text-[11px] font-semibold uppercase tracking-[0.08em] text-[#d7d7df]"><tr>{['Event reference','Reservation','Date (UTC)','Direction / type','Status','Currency','Amount','Recorded cash movement','Platform split','Owner split','Tax split','Data quality'].map((label) => <th key={label} className="border-b border-[#50505a] px-3 py-3">{label}</th>)}</tr></thead><tbody>{undatedEventRows.map((event) => <EventRow key={event.eventId} event={event} />)}</tbody></table></div> : <p className="py-5 text-sm text-[#b4b4b4]">No undated transaction records match these filters.</p>}
         <p className="mt-2 text-xs text-[#8e8ea0]">These records remain visible for reservation history and review. Their created_at values are retained as event metadata but are not treated as payment dates.</p>
       </section>
     </> : null}
@@ -216,5 +249,6 @@ function Pagination({ page, pages, onChange }: { page: number; pages: number; on
 }
 
 function EventRow({ event }: { event: EarningsEvent }) {
-  return <tr className="border-b border-[#3a3a3a] align-top"><td className="px-3 py-3 font-mono text-[#b4b4b4]">{event.eventId}</td><td className="px-3 py-3 text-[#ececec]">{event.reservationRef ?? event.bookingId ?? 'Unlinked'}</td><td className="px-3 py-3 text-[#b4b4b4]">{event.transactionDate ?? 'Unavailable'}</td><td className="px-3 py-3 text-[#b4b4b4]">{event.direction ?? '—'} · {event.type ?? '—'}</td><td className="px-3 py-3 text-[#b4b4b4]">{event.status ?? 'Unavailable'}</td><td className="px-3 py-3">{event.currency}</td><td className="px-3 py-3">{formatMoney(event.amountCents,event.currency)}</td><td className="px-3 py-3 font-semibold text-[#ececec]">{formatMoney(event.cashMovementCents,event.currency)}</td><td className="px-3 py-3">{formatMoney(event.platformSplitCents,event.currency)}</td><td className="px-3 py-3">{formatMoney(event.ownerSplitCents,event.currency)}</td><td className="px-3 py-3">{formatMoney(event.taxSplitCents,event.currency)}</td><td className="px-3 py-3 text-amber-200">{event.dataQualityFlags.map(readableFlag).join('; ') || '—'}</td></tr>;
+  const currency = isCurrencyCode(event.currency) ? event.currency : 'Currency unavailable';
+  return <tr className="border-b border-[#3a3a3a] align-top"><td className="whitespace-nowrap px-3 py-3 font-mono text-[#b4b4b4]">{event.eventId}</td><td className="px-3 py-3 text-[#ececec]">{event.reservationRef ?? event.bookingId ?? 'Unlinked'}</td><td className="whitespace-nowrap px-3 py-3 text-[#b4b4b4]">{event.transactionDate ?? 'Unavailable'}</td><td className="px-3 py-3 text-[#b4b4b4]">{event.direction ?? '—'} · {event.type ?? '—'}</td><td className="px-3 py-3 text-[#b4b4b4]">{event.status ?? 'Unavailable'}</td><td className="px-3 py-3">{currency}</td><td className="whitespace-nowrap px-3 py-3">{formatMoney(event.amountCents,event.currency)}</td><td className="whitespace-nowrap px-3 py-3 font-semibold text-[#ececec]">{formatMoney(event.cashMovementCents,event.currency)}</td><td className="whitespace-nowrap px-3 py-3">{formatMoney(event.platformSplitCents,event.currency)}</td><td className="whitespace-nowrap px-3 py-3">{formatMoney(event.ownerSplitCents,event.currency)}</td><td className="whitespace-nowrap px-3 py-3">{formatMoney(event.taxSplitCents,event.currency)}</td><td className="px-3 py-3 text-xs"><DataQualityDetails flags={event.dataQualityFlags} /></td></tr>;
 }
