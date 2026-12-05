@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { calculateReadyStayPayoutBreakdown } from '@/lib/ready-stays/payout-calculation';
+import type { FoundingOwnerBonusFields } from '@/lib/founding-owner-bonus';
+import { computeReadyStayOwnerPayout } from '@/lib/ready-stays/owner-payout';
 
 export type EarningsFilters = {
   start: string;
@@ -17,12 +19,13 @@ type RentalRecord = {
   owner_total_cents: number | null; owner_rate_per_point_cents: number | null;
 };
 type ReadyStayRecord = {
-  id: string; rental_id: string; resort_id: string; check_in: string; check_out: string;
+  id: string; owner_id: string; rental_id: string; resort_id: string; check_in: string; check_out: string;
   points: number; status: string; verification_status: string | null; booking_request_id: string | null;
   sold_booking_request_id: string | null; founding_bonus_per_point_cents: number | null;
   owner_price_per_point_cents: number; guest_price_per_point_cents: number; is_test_listing: boolean | null;
-  verification_submitted_at: string | null; updated_at: string | null;
+  verification_submitted_at: string | null; created_at: string | null; updated_at: string | null;
 };
+type OwnerBonusRecord = FoundingOwnerBonusFields & { id: string; user_id: string | null };
 type BookingRecord = {
   id: string; status: string | null; check_in: string | null; check_out: string | null;
   guest_total_cents: number | null; guest_total_cents_final: number | null; est_cash: number | null;
@@ -164,6 +167,12 @@ function isCurrencyCode(value: string) {
 const READY_STAY_LISTING_CURRENCY = 'USD';
 const SUBMITTED_READY_STAY_STATUSES = new Set(['proof_uploaded', 'submitted', 'approved', 'rejected']);
 
+function isSubmittedUnsoldReadyStay(stay: ReadyStayRecord) {
+  return !stay.sold_booking_request_id && stay.status !== 'sold' && Boolean(
+    stay.verification_submitted_at || (stay.verification_status && SUBMITTED_READY_STAY_STATUSES.has(stay.verification_status)),
+  );
+}
+
 function decimalUsdToCents(value: number | string | null) {
   if (value == null || !/^-?\d+(?:\.\d{1,2})?$/.test(String(value))) return null;
   const negative = String(value).startsWith('-');
@@ -183,9 +192,25 @@ function statusMatches(row: EarningsReservation, status: string) {
 export async function getAdminEarningsReport(client: SupabaseClient, filters: EarningsFilters): Promise<AdminEarningsReport> {
   const [rentals, readyStays] = await Promise.all([
     allRows<RentalRecord>((from, to) => client.from('rentals').select('id, match_id, owner_user_id, resort_id, resort_code, check_in, check_out, points_required, status, rental_amount_cents, owner_base_rate_per_point_cents, owner_premium_per_point_cents, owner_founding_bonus_per_point_cents, owner_total_cents, owner_rate_per_point_cents').order('id').range(from, to)),
-    allRows<ReadyStayRecord>((from, to) => client.from('ready_stays').select('id, rental_id, resort_id, check_in, check_out, points, status, verification_status, verification_submitted_at, booking_request_id, sold_booking_request_id, founding_bonus_per_point_cents, owner_price_per_point_cents, guest_price_per_point_cents, is_test_listing, updated_at').order('id').range(from, to)),
+    allRows<ReadyStayRecord>((from, to) => client.from('ready_stays').select('id, owner_id, rental_id, resort_id, check_in, check_out, points, status, verification_status, verification_submitted_at, created_at, booking_request_id, sold_booking_request_id, founding_bonus_per_point_cents, owner_price_per_point_cents, guest_price_per_point_cents, is_test_listing, updated_at').order('id').range(from, to)),
   ]);
   const includedReadyStays = readyStays.filter((row) => !row.is_test_listing);
+  const legacyEstimateOwnerIds = [...new Set(includedReadyStays
+    .filter((stay) => stay.founding_bonus_per_point_cents == null && isSubmittedUnsoldReadyStay(stay))
+    .map((stay) => stay.owner_id))];
+  const legacyOwnersByUser = await rowsForIds<OwnerBonusRecord>(legacyEstimateOwnerIds, (ids, from, to) => client.from('owners')
+    .select('id, user_id, founding_owner_bonus_cents_per_point, founding_owner_bonus_started_at, founding_owner_bonus_expires_at')
+    .in('user_id', ids).range(from, to));
+  const foundOwnerUserIds = new Set(legacyOwnersByUser.map((owner) => owner.user_id).filter((id): id is string => Boolean(id)));
+  const legacyEstimateOwnerIdFallbacks = legacyEstimateOwnerIds.filter((id) => !foundOwnerUserIds.has(id));
+  const legacyOwnersById = await rowsForIds<OwnerBonusRecord>(legacyEstimateOwnerIdFallbacks, (ids, from, to) => client.from('owners')
+    .select('id, user_id, founding_owner_bonus_cents_per_point, founding_owner_bonus_started_at, founding_owner_bonus_expires_at')
+    .in('id', ids).range(from, to));
+  const legacyOwnerByReadyStayOwnerId = new Map<string, OwnerBonusRecord>();
+  for (const owner of [...legacyOwnersByUser, ...legacyOwnersById]) {
+    if (owner.user_id) legacyOwnerByReadyStayOwnerId.set(owner.user_id, owner);
+    legacyOwnerByReadyStayOwnerId.set(owner.id, owner);
+  }
   const readyByRental = new Map<string, ReadyStayRecord[]>();
   for (const stay of includedReadyStays) {
     const list = readyByRental.get(stay.rental_id) ?? [];
@@ -284,10 +309,7 @@ export async function getAdminEarningsReport(client: SupabaseClient, filters: Ea
     const linkedMatch = matchId ? matchById.get(matchId) : bookingId ? matchesByBooking.get(bookingId)?.[0] : null;
     const txns = transactionsByRow.get(id) ?? [];
     const flags = new Set<string>();
-    const submittedUnsoldReadyStay = Boolean(
-      stay && !stay.sold_booking_request_id && stay.status !== 'sold' &&
-      (stay.verification_submitted_at || (stay.verification_status && SUBMITTED_READY_STAY_STATUSES.has(stay.verification_status))),
-    );
+    const submittedUnsoldReadyStay = Boolean(stay && isSubmittedUnsoldReadyStay(stay));
     const earningTreatment = submittedUnsoldReadyStay ? 'listing_estimate' : 'recorded';
     if (submittedUnsoldReadyStay) flags.add('unsold_ready_stay_listing_estimate_not_realized');
     if (stay && (readyByRental.get(stay.rental_id)?.length ?? 0) > 1) flags.add('duplicate_ready_stay_link_collapsed');
@@ -308,14 +330,38 @@ export async function getAdminEarningsReport(client: SupabaseClient, filters: Ea
     let obligation = rental?.owner_total_cents ?? rental?.rental_amount_cents ?? linkedMatch?.owner_total_cents ?? null;
     const basePayout = !submittedUnsoldReadyStay && ownerCurrencyConsistent && points != null && baseRate != null ? points * baseRate : null;
     const bonus = !submittedUnsoldReadyStay && ownerCurrencyConsistent && points != null && bonusRate != null ? points * bonusRate : null;
+    const legacyOwner = submittedUnsoldReadyStay && stay && stay.founding_bonus_per_point_cents == null
+      ? legacyOwnerByReadyStayOwnerId.get(stay.owner_id) ?? null
+      : null;
+    const storedSubmissionAt = stay?.verification_submitted_at ?? stay?.created_at ?? null;
+    const parsedSubmissionAt = storedSubmissionAt ? new Date(storedSubmissionAt) : null;
+    const validSubmissionAt = parsedSubmissionAt && Number.isFinite(parsedSubmissionAt.getTime()) ? parsedSubmissionAt : null;
+    const legacyEstimatePayout = legacyOwner && validSubmissionAt && stay && points != null
+      ? computeReadyStayOwnerPayout({
+        points,
+        standardRateCents: stay.owner_price_per_point_cents,
+        owner: legacyOwner,
+        soldAt: validSubmissionAt,
+      })
+      : null;
+    const estimateBonusRate = stay?.founding_bonus_per_point_cents ?? legacyEstimatePayout?.bonusCents ?? null;
     const estimateBreakdown = submittedUnsoldReadyStay && stay && points != null
       ? calculateReadyStayPayoutBreakdown({
         points,
         ownerBaseRatePerPointCents: stay.owner_price_per_point_cents,
-        foundingBonusPerPointCents: stay.founding_bonus_per_point_cents,
+        foundingBonusPerPointCents: estimateBonusRate,
         guestPricePerPointCents: stay.guest_price_per_point_cents,
       })
       : null;
+    if (submittedUnsoldReadyStay && stay?.founding_bonus_per_point_cents == null && estimateBonusRate != null) {
+      flags.add('founders_bonus_estimate_resolved_at_submission_time');
+    }
+    if (submittedUnsoldReadyStay && stay?.founding_bonus_per_point_cents == null && !legacyOwner) {
+      flags.add('founders_bonus_owner_record_unavailable_for_legacy_estimate');
+    }
+    if (submittedUnsoldReadyStay && stay?.founding_bonus_per_point_cents == null && !validSubmissionAt) {
+      flags.add('founders_bonus_submission_date_unavailable_for_legacy_estimate');
+    }
     if (!ownerCurrencyConsistent) obligation = null;
     const bookingAmount = submittedUnsoldReadyStay ? null : booking?.guest_total_cents_final ?? booking?.guest_total_cents ?? null;
     const hasGuestRefunded = txns.some((row) => row.direction === 'in' && GUEST_TYPES.has(row.txn_type ?? '') && row.status === 'refunded');
@@ -326,7 +372,7 @@ export async function getAdminEarningsReport(client: SupabaseClient, filters: Ea
     if (refundedOwner) flags.add('owner_payout_reversal_amount_unavailable');
     if (txns.some((row) => row.txn_type === 'manual_adjustment' && row.status === 'succeeded')) flags.add('manual_adjustment_not_allocated');
     if (txns.some((row) => row.status === 'succeeded' && (!row.paid_at || !Number.isFinite(Date.parse(row.paid_at))))) flags.add('successful_transaction_payment_date_unavailable');
-    if (bonusRate == null) flags.add('founders_bonus_snapshot_unavailable');
+    if (bonusRate == null && !(submittedUnsoldReadyStay && estimateBonusRate != null)) flags.add('founders_bonus_snapshot_unavailable');
     if (!baseRate || points == null) flags.add('owner_base_snapshot_unavailable');
     if (obligation == null) flags.add('owner_obligation_unavailable');
     const guestCollected = !rowCurrencyConsistent || hasGuestRefunded ? null : guestPaidRows.reduce((sum, row) => sum + (row.amount_cents ?? 0), 0);

@@ -30,8 +30,8 @@ const fixtures: Fixture = {
     { id: 'r-unsold', match_id: null, owner_user_id: 'owner-5', resort_id: 'resort-3', resort_code: 'Saratoga', check_in: '2027-01-18', check_out: '2027-01-20', points_required: 26, status: 'listed', rental_amount_cents: null, owner_base_rate_per_point_cents: null, owner_premium_per_point_cents: null, owner_founding_bonus_per_point_cents: null, owner_total_cents: null, owner_rate_per_point_cents: null },
   ],
   ready_stays: [
-    { id: 'rs-1', rental_id: 'r-ready', resort_id: 'resort-1', check_in: '2026-12-01', check_out: '2026-12-06', points: 26, status: 'sold', verification_status: 'approved', booking_request_id: 'b-ready', sold_booking_request_id: 'b-ready', founding_bonus_per_point_cents: 200, owner_price_per_point_cents: 2300, guest_price_per_point_cents: 3000, is_test_listing: false, updated_at: '2026-10-01' },
-    { id: 'rs-unsold', rental_id: 'r-unsold', resort_id: 'resort-3', check_in: '2027-01-18', check_out: '2027-01-20', points: 26, status: 'listed', verification_status: 'submitted', verification_submitted_at: '2026-11-01', booking_request_id: null, sold_booking_request_id: null, founding_bonus_per_point_cents: 200, owner_price_per_point_cents: 2300, guest_price_per_point_cents: 3000, is_test_listing: false, updated_at: '2026-11-01' },
+    { id: 'rs-1', owner_id: 'owner-1', rental_id: 'r-ready', resort_id: 'resort-1', check_in: '2026-12-01', check_out: '2026-12-06', points: 26, status: 'sold', verification_status: 'approved', verification_submitted_at: '2026-10-01', created_at: '2026-09-01', booking_request_id: 'b-ready', sold_booking_request_id: 'b-ready', founding_bonus_per_point_cents: 200, owner_price_per_point_cents: 2300, guest_price_per_point_cents: 3000, is_test_listing: false, updated_at: '2026-10-01' },
+    { id: 'rs-unsold', owner_id: 'owner-5', rental_id: 'r-unsold', resort_id: 'resort-3', check_in: '2027-01-18', check_out: '2027-01-20', points: 26, status: 'listed', verification_status: 'submitted', verification_submitted_at: '2026-11-01', created_at: '2026-10-01', booking_request_id: null, sold_booking_request_id: null, founding_bonus_per_point_cents: null, owner_price_per_point_cents: 2300, guest_price_per_point_cents: 3000, is_test_listing: false, updated_at: '2026-11-01' },
   ],
   booking_matches: [
     { id: 'm-regular', booking_id: 'b-regular', owner_total_cents: 40000, owner_base_rate_per_point_cents: 2000, owner_founding_bonus_per_point_cents: 0, owner_rate_per_point_cents: 2000 },
@@ -45,6 +45,7 @@ const fixtures: Fixture = {
     { id: 'b-cad', status: 'submitted', check_in: '2026-12-01', check_out: '2026-12-02', guest_total_cents: 25000, guest_total_cents_final: null, est_cash: null, deposit_currency: 'CAD', primary_resort_id: 'resort-2', booking_request_number: 'R-004' },
   ],
   resorts: [{ id: 'resort-1', name: 'Polynesian', slug: 'polynesian' }, { id: 'resort-2', name: 'VGC', slug: 'vgc' }, { id: 'resort-3', name: 'Saratoga', slug: 'saratoga' }],
+  owners: [{ id: 'owner-5', user_id: 'owner-5', founding_owner_bonus_cents_per_point: 200, founding_owner_bonus_started_at: '2026-10-15T12:00:00.000Z', founding_owner_bonus_expires_at: '2026-11-15T12:00:00.000Z' }],
   affiliate_conversions: [
     { id: 'commission-1', booking_request_id: 'b-ready', status: 'paid', commission_amount_usd: '12.34' },
     { id: 'commission-void', booking_request_id: 'b-regular', status: 'void', commission_amount_usd: '8.00' },
@@ -99,12 +100,24 @@ describe('admin earnings report', () => {
       estimatedFoundersBonusCents: 5200, estimatedOwnerPayoutCents: 65000, estimatedMarginCents: 13000,
     });
     expect(row.dataQualityFlags).toContain('unsold_ready_stay_listing_estimate_not_realized');
+    expect(row.dataQualityFlags).toContain('founders_bonus_estimate_resolved_at_submission_time');
     expect(report.reservationTotals.ownerBasePayoutCents).toEqual([{ currency: 'Currency unavailable', amountCents: null, includedRecords: 0, excludedRecords: 1 }]);
     const csv = buildReservationEarningsCsv([row]);
     expect(csv).toContain('"listing_estimate"');
     expect(csv).toContain('"Unavailable"');
     expect(csv).toContain('"78000"');
     expect(csv).toContain('"65000"');
+  });
+
+  it('keeps the legacy Founders estimate unavailable when the owner record is missing', async () => {
+    const report = await getAdminEarningsReport(fakeClient({ ...fixtures, owners: [] }), { ...filters, start: '2027-01-18', end: '2027-01-20' });
+    const row = findRow(report, 'RS-rs-unsol');
+    expect(row.estimatedGuestPriceCents).toBe(78000);
+    expect(row.estimatedOwnerBasePayoutCents).toBe(59800);
+    expect(row.estimatedFoundersBonusCents).toBeNull();
+    expect(row.estimatedOwnerPayoutCents).toBeNull();
+    expect(row.estimatedMarginCents).toBeNull();
+    expect(row.dataQualityFlags).toContain('founders_bonus_owner_record_unavailable_for_legacy_estimate');
   });
 
   it('returns unavailable for an all-unknown metric and labels partially known totals as subtotals', async () => {

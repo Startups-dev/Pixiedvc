@@ -86,7 +86,7 @@ function ReservationCard({ row }: { row: EarningsReservation }) {
       {line('Recorded net cash movement (all time)', row.recordedCashNetCents)}
     </dl>
     {row.earningTreatment === 'listing_estimate' ? <section className="mt-4 rounded-xl border border-amber-900/70 bg-[#222] p-3" aria-label="Ready Stay listing estimate">
-      <h3 className="text-sm font-semibold text-[#f0cf77]">Submitted listing estimate · not sold or realized · {row.estimateCurrency === 'USD' ? 'USD' : 'Currency unavailable'}</h3>
+      <h3 className="!text-[#f0cf77] text-sm font-semibold">Submitted listing estimate · not sold or realized · {row.estimateCurrency === 'USD' ? 'USD' : 'Currency unavailable'}</h3>
       <dl className="mt-2 text-sm">
         {line('Estimated guest price', row.estimatedGuestPriceCents, row.estimateCurrency ?? 'UNKNOWN')}
         {line('Estimated owner base payout', row.estimatedOwnerBasePayoutCents, row.estimateCurrency ?? 'UNKNOWN')}
@@ -167,7 +167,7 @@ export default function AdminEarningsClient() {
     <section className="rounded-3xl border border-[#3a3a3a] bg-[#2f2f2f] p-5">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div><p className="text-xs uppercase tracking-[0.3em] text-[#8e8ea0]">Admin · Finance</p>
-          <h1 className="mt-1 text-2xl font-semibold text-white">Earnings report</h1>
+          <h1 className="mt-1 text-2xl font-semibold !text-white">Earnings report</h1>
           <p className="mt-1 max-w-3xl text-sm text-[#b4b4b4]">Reservation summaries show locked values and recorded payments. Projected reservation margin is guest booking amount minus total owner obligation, before fees, commissions, taxes, and refunds; it is not final earnings or cash received.</p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -189,7 +189,7 @@ export default function AdminEarningsClient() {
 
     {report ? <>
       <section aria-label="Reservation totals for full filtered result">
-        <h2 className="mb-2 text-lg font-semibold text-white">Reservation summary totals · all filtered rows, all pages</h2>
+        <h2 className="mb-2 text-lg font-semibold !text-white">Reservation summary totals · all filtered rows, all pages</h2>
         <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {updateSummary('guestBookingCents', 'Guest booking amount')}
           {updateSummary('guestCollectedCents', 'Actual guest payments collected')}
@@ -208,7 +208,7 @@ export default function AdminEarningsClient() {
       </section>
 
       <section className="rounded-3xl border border-[#3a3a3a] bg-[#2f2f2f] p-5">
-        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold text-white">Reservation financial summaries</h2><p className="text-xs text-[#b4b4b4]">Filtered by stay check-in date · {reservationRows.length} total records</p></div><Pagination page={reservationPage} pages={reservationPageCount} onChange={setReservationPage} /></div>
+        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold !text-white">Reservation financial summaries</h2><p className="text-xs text-[#b4b4b4]">Filtered by stay check-in date · {reservationRows.length} total records</p></div><Pagination page={reservationPage} pages={reservationPageCount} onChange={setReservationPage} /></div>
         {reservationRows.length === 0 ? <p className="py-8 text-center text-sm text-[#b4b4b4]">No reservations match these filters.</p> : <>
           <div className="mt-4 grid gap-3 md:hidden">{visibleReservations.map((row) => <ReservationCard key={`${row.type}-${row.reservationRef}`} row={row} />)}</div>
           <div className="mt-4 overflow-x-auto" tabIndex={0} role="region" aria-label="Reservation financial summaries table; scroll horizontally for all columns"><table className="min-w-[3000px] table-fixed text-left text-xs">
@@ -228,7 +228,7 @@ export default function AdminEarningsClient() {
       </section>
 
       <section className="rounded-3xl border border-[#3a3a3a] bg-[#2f2f2f] p-5">
-        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold text-white">Recorded transaction-period cash</h2><p className="text-xs text-[#b4b4b4]">Filtered by verified paid_at date · {eventRows.length} dated events; {report.undatedEventCount} undated events excluded</p></div><Pagination page={eventPage} pages={eventPageCount} onChange={setEventPage} /></div>
+        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold !text-white">Recorded transaction-period cash</h2><p className="text-xs text-[#b4b4b4]">Filtered by verified paid_at date · {eventRows.length} dated events; {report.undatedEventCount} undated events excluded</p></div><Pagination page={eventPage} pages={eventPageCount} onChange={setEventPage} /></div>
         <div className="mt-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{periodTotals.map(([currency,total]) => <div key={currency} className="rounded-2xl border border-[#3a3a3a] bg-[#2a2a2a] p-3 text-sm"><p className="font-semibold text-white">{currency} period net: {periodAmountLabel(total.net,total,currency)}</p><p className="mt-1 text-xs text-[#b4b4b4]">In {periodAmountLabel(total.incoming,total,currency)} · Out {periodAmountLabel(total.outgoing,total,currency)} · {total.known} movements counted · {total.unavailable} unavailable</p></div>)}</div>
         <div className="mt-4 overflow-x-auto"><table className="min-w-[900px] text-left text-xs"><thead className="bg-[#242424] text-[11px] font-semibold uppercase tracking-[0.08em] text-[#d7d7df]"><tr>{['Event reference','Reservation','Date (UTC)','Direction / type','Status','Currency','Amount','Recorded cash movement','Platform split','Owner split','Tax split','Data quality'].map((label) => <th key={label} className="border-b border-[#50505a] px-3 py-3">{label}</th>)}</tr></thead>
           <tbody>{visibleEvents.map((event) => <EventRow key={event.eventId} event={event} />)}</tbody></table></div>
@@ -236,7 +236,7 @@ export default function AdminEarningsClient() {
       </section>
 
       <section className="rounded-3xl border border-[#3a3a3a] bg-[#2f2f2f] p-5">
-        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold text-white">Undated transaction records</h2><p className="text-xs text-[#b4b4b4]">No valid paid_at timestamp · excluded from dated cash totals · {undatedEventRows.length} records matching currency and status filters</p></div><a href={exportHref('undated', filters)} className="rounded-full border border-[#3a3a3a] bg-[#212121] px-4 py-2 text-sm text-[#ececec] hover:border-[#6a6a6a]">Download undated CSV</a></div>
+        <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-lg font-semibold !text-white">Undated transaction records</h2><p className="text-xs text-[#b4b4b4]">No valid paid_at timestamp · excluded from dated cash totals · {undatedEventRows.length} records matching currency and status filters</p></div><a href={exportHref('undated', filters)} className="rounded-full border border-[#3a3a3a] bg-[#212121] px-4 py-2 text-sm text-[#ececec] hover:border-[#6a6a6a]">Download undated CSV</a></div>
         {undatedEventRows.length ? <div className="mt-4 overflow-x-auto"><table className="min-w-[900px] text-left text-xs"><thead className="bg-[#242424] text-[11px] font-semibold uppercase tracking-[0.08em] text-[#d7d7df]"><tr>{['Event reference','Reservation','Date (UTC)','Direction / type','Status','Currency','Amount','Recorded cash movement','Platform split','Owner split','Tax split','Data quality'].map((label) => <th key={label} className="border-b border-[#50505a] px-3 py-3">{label}</th>)}</tr></thead><tbody>{undatedEventRows.map((event) => <EventRow key={event.eventId} event={event} />)}</tbody></table></div> : <p className="py-5 text-sm text-[#b4b4b4]">No undated transaction records match these filters.</p>}
         <p className="mt-2 text-xs text-[#8e8ea0]">These records remain visible for reservation history and review. Their created_at values are retained as event metadata but are not treated as payment dates.</p>
       </section>

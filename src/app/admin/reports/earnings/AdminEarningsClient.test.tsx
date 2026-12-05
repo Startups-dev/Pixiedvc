@@ -58,7 +58,8 @@ describe('admin earnings report presentation', () => {
     const reservationTableRegion = screen.getByRole('region', { name: /scroll horizontally for all columns/i });
     expect(reservationTableRegion.className).toContain('overflow-x-auto');
     expect(reservationTableRegion.querySelectorAll('thead th')).toHaveLength(17);
-    expect(screen.getByRole('heading', { name: 'Earnings report' }).className).toContain('text-white');
+    expect(screen.getByRole('heading', { name: 'Earnings report' }).className).toContain('!text-white');
+    expect(screen.getByRole('heading', { name: /submitted listing estimate/i }).className).toContain('!text-[#f0cf77]');
     const cardList = container.querySelector('[class*="md:hidden"]');
     expect(cardList).toBeTruthy();
     expect(screen.getAllByText(/processing fee not recorded/i).length).toBeGreaterThan(0);
