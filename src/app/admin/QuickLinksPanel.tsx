@@ -123,6 +123,12 @@ const SECTIONS: QuickLinkSection[] = [
         href: '/admin/reports/ledger',
       },
       {
+        id: 'earnings-report',
+        title: 'Earnings Report',
+        description: 'View reservation estimates, recorded payments, and download CSV reports.',
+        href: '/admin/reports/earnings',
+      },
+      {
         id: 'affiliate-payouts',
         title: 'Affiliate Payouts',
         description: 'Review affiliate payouts and status.',
