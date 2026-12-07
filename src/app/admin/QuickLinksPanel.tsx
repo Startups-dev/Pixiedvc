@@ -111,6 +111,12 @@ const SECTIONS: QuickLinkSection[] = [
         href: '/admin/analytics?tab=affiliates',
       },
       {
+        id: 'website-analytics',
+        title: 'Website Analytics',
+        description: 'View website visitors, pageviews, top pages, and referrers.',
+        href: '/admin/analytics?tab=traffic',
+      },
+      {
         id: 'partner-applications',
         title: 'Partner Applications',
         description: 'Review inbound advisor, affiliate, and service partner forms.',
