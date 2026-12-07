@@ -9,11 +9,11 @@ const flags = vi.hoisted(() => ({
   },
 }));
 
-let sessionClient: any;
-let adminClient: any;
+let sessionClient: ReturnType<typeof makeSessionClient>;
+let adminClient: ReturnType<typeof makeAdminClient>;
 let updateReadyStay: ReturnType<typeof vi.fn>;
 let deleteReadyStay: ReturnType<typeof vi.fn>;
-let currentReadyStay: { id: string; status: string; verification_status: string | null } | null;
+let currentReadyStay: Record<string, unknown> | null;
 
 vi.mock("@/lib/ready-stays/showcase-config", () => ({
   READY_STAYS_SHOWCASE_FLAGS: flags.value,
@@ -191,6 +191,42 @@ describe("DELETE /api/admin/ready-stays", () => {
     expect(response.status).toBe(200);
     expect(body).toEqual({ ok: true });
     expect(deleteReadyStay).toHaveBeenCalled();
+    expect(updateReadyStay).not.toHaveBeenCalled();
+  });
+});
+
+describe("PATCH /api/admin/ready-stays pricing", () => {
+  beforeEach(() => {
+    flags.value.enableReadyStaysAdmin = true;
+    currentReadyStay = {
+      id: "ready-1", status: "active", verification_status: "approved", owner_id: "owner-1", points: 26,
+      check_in: "2027-01-18", check_out: "2027-01-20", owner_price_per_point_cents: 2300,
+      guest_price_per_point_cents: 3000, founding_bonus_per_point_cents: 200,
+      verification_submitted_at: "2026-11-01T00:00:00.000Z", created_at: "2026-10-20T00:00:00.000Z",
+      resorts: { calculator_code: "SSR" },
+    };
+    sessionClient = makeSessionClient();
+    adminClient = makeAdminClient();
+  });
+
+  test("changes the owner base without deriving or changing the saved guest price", async () => {
+    const response = await PATCH(new Request("http://localhost", {
+      method: "PATCH",
+      body: JSON.stringify({ id: "ready-1", owner_price_per_point_cents: 2200 }),
+    }));
+
+    expect(response.status).toBe(200);
+    expect(updateReadyStay).toHaveBeenCalledWith(expect.objectContaining({ owner_price_per_point_cents: 2200 }));
+    expect(updateReadyStay.mock.calls[0][0]).not.toHaveProperty("guest_price_per_point_cents");
+  });
+
+  test("rejects an admin owner base above the guest and committed Founder caps", async () => {
+    const response = await PATCH(new Request("http://localhost", {
+      method: "PATCH",
+      body: JSON.stringify({ id: "ready-1", owner_price_per_point_cents: 2301 }),
+    }));
+
+    expect(response.status).toBe(400);
     expect(updateReadyStay).not.toHaveBeenCalled();
   });
 });

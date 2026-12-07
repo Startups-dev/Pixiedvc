@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -239,6 +239,45 @@ describe("OwnerReservationForm", () => {
         confirmation_uploaded: false,
       });
     });
+  });
+
+  it.each([
+    ["Founder", 200, "$5.00/pt", "$702.00"],
+    ["non-Founder", 0, "$7.00/pt", "$650.00"],
+  ])("previews the fixed seasonal guest price and correct %s margin", async (_label, bonus, margin, ownerTotal) => {
+    const user = userEvent.setup();
+    render(<OwnerReservationForm resorts={RESORTS} foundingOwnerBonusCentsPerPoint={bonus} />);
+
+    await user.selectOptions(screen.getByLabelText(/Resort/i), "blt-id");
+    await user.selectOptions(screen.getByLabelText(/Accommodation/i), accommodationKey("BLT", "STUDIO", "L"));
+    setDates("2027-01-18", "2027-01-20");
+    act(() => {
+      fireEvent.change(screen.getByLabelText(/^Points/i), { target: { value: "26" } });
+      fireEvent.change(screen.getByLabelText(/Set your payout \(owner base\)/i), { target: { value: "25" } });
+    });
+
+    expect(screen.getByText("Guest listing price: $32.00/pt")).toBeInTheDocument();
+    expect(screen.getByText("Maximum permitted owner base: $25.00/pt")).toBeInTheDocument();
+    expect(screen.getByText(/Founders bonus:/)).toHaveTextContent(bonus ? "$2.00/pt · $52.00" : "$0.00/pt · $0.00");
+    expect(screen.getByText(/Total owner payout:/)).toHaveTextContent(`Total owner payout: ${ownerTotal}`);
+    expect(screen.getByText(new RegExp(`Hanna margin before processing fees and other costs: ${margin.replace("$", "\\$")}`))).toBeInTheDocument();
+    expect(screen.getByText(/Ready Stay season pricing differs from Custom Match Access tiers/i)).toBeInTheDocument();
+  });
+
+  it("defaults checkout only after a complete check-in and uses the next calendar day", () => {
+    render(<OwnerReservationForm resorts={RESORTS} />);
+    const checkIn = screen.getByLabelText(/Check-in/i);
+    const checkOut = screen.getByLabelText(/Check-out/i) as HTMLInputElement;
+
+    fireEvent.change(checkIn, { target: { value: "2027-" } });
+    expect(checkOut.value).toBe("");
+
+    fireEvent.change(checkIn, { target: { value: "2027-01-31" } });
+    expect(checkOut.value).toBe("2027-02-01");
+
+    fireEvent.change(checkOut, { target: { value: "2027-02-04" } });
+    fireEvent.change(checkIn, { target: { value: "2027-01-30" } });
+    expect(checkOut.value).toBe("2027-02-04");
   });
 
   it("does not persist a Ready Stay submission when confirmation proof is missing", async () => {

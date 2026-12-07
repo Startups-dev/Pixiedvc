@@ -61,7 +61,7 @@ export default async function ReadyStayNewPage({
 
   const { data: resort } = await supabase
     .from("resorts")
-    .select("name")
+    .select("name, calculator_code")
     .eq("id", rental.resort_id ?? "")
     .maybeSingle();
 
@@ -142,6 +142,7 @@ export default async function ReadyStayNewPage({
             id: rental.id,
             resort_id: rental.resort_id ?? null,
             resort_name: resort?.name ?? null,
+            resort_calculator_code: resort?.calculator_code ?? null,
             check_in: rental.check_in,
             check_out: rental.check_out,
             points_required: rental.points_required ?? 0,

@@ -4,6 +4,7 @@ export type ResortModifierKey =
   | "BCV"
   | "BWV"
   | "RIV"
+  | "RVA"
   | "BLT"
   | "CCV"
   | "BRV"
@@ -22,6 +23,9 @@ const MODIFIERS_DOLLARS: Record<ResortModifierKey, number> = {
   BCV: 3,
   BWV: 2,
   RIV: 2,
+  // Production resorts and the DVC calculator catalog use RVA. Keep RIV as
+  // a compatibility alias for older records/configuration.
+  RVA: 2,
   BLT: 2,
   CCV: 2,
   BRV: 1,

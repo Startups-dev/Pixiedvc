@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { getMaxOwnerPayout, getStayGuestPriceCap } from "@/lib/ready-stays/ownerPricing";
+import { FEE_PER_POINT, getMaxOwnerPayout, getStayGuestPriceCap } from "@/lib/ready-stays/ownerPricing";
 
 describe("owner pricing overlap logic", () => {
+  it("preserves the existing Custom Match shared fee amount", () => {
+    expect(FEE_PER_POINT).toBe(7);
+  });
+
   it("uses the strictest (lowest) guest cap across overlapping seasonal nights", () => {
     const cap = getStayGuestPriceCap({ checkIn: "2026-12-30", checkOut: "2027-01-10" });
 

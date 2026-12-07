@@ -1,3 +1,5 @@
+import { PLATFORM_FEE_PER_POINT_CENTS } from "@/lib/platform-pricing";
+
 type ReadyStaySeason =
   | "christmas"
   | "halloween"
@@ -15,6 +17,9 @@ type ReadyStayPricingBand = {
   pixieFeeCents: number;
 };
 
+export const READY_STAY_PLATFORM_FEE_PER_POINT_CENTS = PLATFORM_FEE_PER_POINT_CENTS;
+export const READY_STAY_PLATFORM_FEE_PER_POINT_DOLLARS = READY_STAY_PLATFORM_FEE_PER_POINT_CENTS / 100;
+
 const BANDS: Record<ReadyStaySeason, ReadyStayPricingBand> = {
   christmas: {
     seasonType: "christmas",
@@ -22,7 +27,7 @@ const BANDS: Record<ReadyStaySeason, ReadyStayPricingBand> = {
     suggestedOwnerCents: 3000,
     maxOwnerCents: 3100,
     guestCapCents: 3800,
-    pixieFeeCents: 700,
+    pixieFeeCents: READY_STAY_PLATFORM_FEE_PER_POINT_CENTS,
   },
   halloween: {
     seasonType: "halloween",
@@ -30,7 +35,7 @@ const BANDS: Record<ReadyStaySeason, ReadyStayPricingBand> = {
     suggestedOwnerCents: 2500,
     maxOwnerCents: 2600,
     guestCapCents: 3300,
-    pixieFeeCents: 700,
+    pixieFeeCents: READY_STAY_PLATFORM_FEE_PER_POINT_CENTS,
   },
   marathon: {
     seasonType: "marathon",
@@ -38,7 +43,7 @@ const BANDS: Record<ReadyStaySeason, ReadyStayPricingBand> = {
     suggestedOwnerCents: 2600,
     maxOwnerCents: 2800,
     guestCapCents: 3500,
-    pixieFeeCents: 700,
+    pixieFeeCents: READY_STAY_PLATFORM_FEE_PER_POINT_CENTS,
   },
   spring_break: {
     seasonType: "spring_break",
@@ -46,7 +51,7 @@ const BANDS: Record<ReadyStaySeason, ReadyStayPricingBand> = {
     suggestedOwnerCents: 2700,
     maxOwnerCents: 2700,
     guestCapCents: 3400,
-    pixieFeeCents: 700,
+    pixieFeeCents: READY_STAY_PLATFORM_FEE_PER_POINT_CENTS,
   },
   high: {
     seasonType: "high",
@@ -54,7 +59,7 @@ const BANDS: Record<ReadyStaySeason, ReadyStayPricingBand> = {
     suggestedOwnerCents: 2400,
     maxOwnerCents: 2500,
     guestCapCents: 3200,
-    pixieFeeCents: 700,
+    pixieFeeCents: READY_STAY_PLATFORM_FEE_PER_POINT_CENTS,
   },
   normal: {
     seasonType: "normal",
@@ -62,7 +67,7 @@ const BANDS: Record<ReadyStaySeason, ReadyStayPricingBand> = {
     suggestedOwnerCents: 2100,
     maxOwnerCents: 2300,
     guestCapCents: 3000,
-    pixieFeeCents: 700,
+    pixieFeeCents: READY_STAY_PLATFORM_FEE_PER_POINT_CENTS,
   },
 };
 

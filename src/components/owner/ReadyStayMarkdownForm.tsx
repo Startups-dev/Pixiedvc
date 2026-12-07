@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 
 import { Button } from "@pixiedvc/design-system";
 import { calculateReadyStayPayoutBreakdown } from "@/lib/ready-stays/payout-calculation";
-import { FEE_PER_POINT_CENTS } from "@/lib/ready-stays/ownerPricing";
+import { READY_STAY_PLATFORM_FEE_PER_POINT_CENTS } from "@/lib/ready-stays/pricing";
 
 function formatCurrencyFromCents(value: number | null) {
   if (value == null || Number.isNaN(value)) return "—";
@@ -19,11 +19,13 @@ function formatCurrencyFromCents(value: number | null) {
 export default function ReadyStayMarkdownForm({
   readyStayId,
   initialOwnerPricePerPointCents,
+  guestPricePerPointCents,
   points,
   foundingBonusPerPointCents = 0,
 }: {
   readyStayId: string;
   initialOwnerPricePerPointCents: number;
+  guestPricePerPointCents: number;
   points: number;
   foundingBonusPerPointCents?: number;
 }) {
@@ -39,8 +41,9 @@ export default function ReadyStayMarkdownForm({
     points,
     ownerBaseRatePerPointCents: ownerPricePerPointCents,
     foundingBonusPerPointCents,
-    guestPricePerPointCents: ownerPricePerPointCents + FEE_PER_POINT_CENTS,
+    guestPricePerPointCents,
   });
+  const maxBasePerPointCents = guestPricePerPointCents - READY_STAY_PLATFORM_FEE_PER_POINT_CENTS;
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -91,13 +94,14 @@ export default function ReadyStayMarkdownForm({
       {editing ? (
         <form onSubmit={handleSubmit} className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-4">
           <p className="text-sm text-muted">
-            Adjust your payout per point. Lower payouts may improve placement speed.
+            Guest listing price stays at {formatCurrencyFromCents(guestPricePerPointCents)}/point. A lower base increases HannaDVC margin before processing fees and other costs.
           </p>
           <label className="block">
             <span className="text-xs uppercase tracking-[0.2em] text-slate-500">Owner base payout / point</span>
             <input
               type="number"
-              min={0}
+              min={1400}
+              max={maxBasePerPointCents}
               step={1}
               value={ownerPricePerPointDollars}
               onChange={(event) => setOwnerPricePerPointDollars(event.target.value)}
@@ -111,6 +115,7 @@ export default function ReadyStayMarkdownForm({
               <p className="text-xs">Your Founders Club benefit adds {formatCurrencyFromCents(breakdown.foundingBonusTotalCents)} to this stay.</p>
             </> : null}
             <p>Total estimated owner payout: <span className="font-semibold text-ink">{formatCurrencyFromCents(breakdown.ownerTotalCents)}</span></p>
+            <p>Hanna margin before processing fees and other costs: <span className="font-semibold text-ink">{formatCurrencyFromCents(breakdown.hannaMarginAfterBonusCents == null ? null : breakdown.hannaMarginAfterBonusCents / points)}/point · {formatCurrencyFromCents(breakdown.hannaMarginAfterBonusCents)}</span></p>
           </div>
           {error ? <p className="text-sm text-rose-600">{error}</p> : null}
           <Button type="submit" disabled={submitting}>

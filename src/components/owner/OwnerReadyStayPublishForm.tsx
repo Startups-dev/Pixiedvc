@@ -4,8 +4,9 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { Button } from "@pixiedvc/design-system";
-import { getReadyStayPricingBand, getReadyStaySeason } from "@/lib/ready-stays/pricing";
-import { FEE_PER_POINT_CENTS, getMaxOwnerPayout, getStayGuestPriceCap } from "@/lib/ready-stays/ownerPricing";
+import { getReadyStayPricingBand } from "@/lib/ready-stays/pricing";
+import { getMaxOwnerPayout, getStayGuestPriceCap } from "@/lib/ready-stays/ownerPricing";
+import { computeCapsForStay } from "@/lib/ready-stays/pricingEngine";
 import { calculateReadyStayPayoutBreakdown } from "@/lib/ready-stays/payout-calculation";
 
 type ReadyStayRental = {
@@ -16,6 +17,7 @@ type ReadyStayRental = {
   check_out: string;
   points_required: number;
   room_type: string | null;
+  resort_calculator_code: string | null;
 };
 
 type OwnerReadyStayPublishFormProps = {
@@ -30,7 +32,7 @@ function formatDollars(cents: number) {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
-function seasonLabel(season: ReturnType<typeof getReadyStaySeason>) {
+function seasonLabel(season: string) {
   switch (season) {
     case "christmas":
       return "Christmas";
@@ -67,20 +69,22 @@ export default function OwnerReadyStayPublishForm({
   foundingOwnerBonusCentsPerPoint = 0,
 }: OwnerReadyStayPublishFormProps) {
   const router = useRouter();
-  const band = useMemo(
-    () => getReadyStayPricingBand({ resort_id: rental.resort_id, check_in: rental.check_in }),
-    [rental.check_in, rental.resort_id],
-  );
+  const band = useMemo(() => getReadyStayPricingBand({ check_in: rental.check_in }), [rental.check_in]);
+  const caps = useMemo(() => computeCapsForStay({
+    checkIn: rental.check_in,
+    checkOut: rental.check_out,
+    resortCalculatorCode: rental.resort_calculator_code,
+  }), [rental.check_in, rental.check_out, rental.resort_calculator_code]);
   const stayCap = useMemo(
-    () => getStayGuestPriceCap({ checkIn: rental.check_in, checkOut: rental.check_out }),
-    [rental.check_in, rental.check_out],
+    () => getStayGuestPriceCap({ checkIn: rental.check_in, checkOut: rental.check_out, resortCalculatorCode: rental.resort_calculator_code }),
+    [rental.check_in, rental.check_out, rental.resort_calculator_code],
   );
   const maxOwnerCents = useMemo(
-    () => Math.round(getMaxOwnerPayout({ checkIn: rental.check_in, checkOut: rental.check_out }) * 100),
-    [rental.check_in, rental.check_out],
+    () => Math.round(getMaxOwnerPayout({ checkIn: rental.check_in, checkOut: rental.check_out, resortCalculatorCode: rental.resort_calculator_code }) * 100),
+    [rental.check_in, rental.check_out, rental.resort_calculator_code],
   );
   const minOwnerCents = Math.min(band.minOwnerCents, maxOwnerCents);
-  const season = getReadyStaySeason(rental.check_in);
+  const season = caps.strictestSeasonType;
   const [ownerPrice, setOwnerPrice] = useState(Math.min(band.suggestedOwnerCents, maxOwnerCents));
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -90,7 +94,7 @@ export default function OwnerReadyStayPublishForm({
     points: rental.points_required,
     ownerBaseRatePerPointCents: ownerPrice,
     foundingBonusPerPointCents: foundingOwnerBonusCentsPerPoint,
-    guestPricePerPointCents: ownerPrice + FEE_PER_POINT_CENTS,
+    guestPricePerPointCents: caps.strictestCapCents,
   });
   const foundingBonusTotal = payoutBreakdown.foundingBonusTotalCents ?? 0;
   const estimatedOwnerPayout = payoutBreakdown.ownerTotalCents ?? 0;
@@ -214,20 +218,20 @@ export default function OwnerReadyStayPublishForm({
         <h2 className="text-xl font-semibold text-ink">List a Ready Stay</h2>
         <p className="text-sm font-semibold text-amber-600">Season: {seasonLabel(season)}</p>
         <p className="text-xs text-slate-500">
-          Pricing caps are market ceilings that protect brand trust while keeping listings competitive.
+          Ready Stay season pricing differs from Custom Match Access tiers. The guest price follows the season and resort cap; a lower owner base increases HannaDVC’s margin before costs. Eligible Founders receive the $2/point bonus on top without raising the guest price.
         </p>
       </div>
 
       <div className="mt-4 grid gap-4 md:grid-cols-3">
         <div className="rounded-2xl border border-slate-100 bg-slate-50/70 p-4 text-sm">
-          <p className="text-xs uppercase tracking-[0.2em] text-slate-400">Cap</p>
+          <p className="text-xs uppercase tracking-[0.2em] text-slate-400">Guest listing price</p>
           <p className="mt-2 text-lg font-semibold text-ink">{formatDollars(stayCap.capDollars * 100)}/pt</p>
-          <p className="text-xs text-slate-500">Market ceiling</p>
+          <p className="text-xs text-slate-500">Per point · strictest season and resort cap</p>
         </div>
         <div className="rounded-2xl border border-slate-100 bg-slate-50/70 p-4 text-sm">
-          <p className="text-xs uppercase tracking-[0.2em] text-slate-400">Suggested</p>
-          <p className="mt-2 text-lg font-semibold text-ink">{formatDollars(band.suggestedOwnerCents)}/pt</p>
-          <p className="text-xs text-slate-500">Owner price per point</p>
+          <p className="text-xs uppercase tracking-[0.2em] text-slate-400">Maximum permitted base</p>
+          <p className="mt-2 text-lg font-semibold text-ink">{formatDollars(maxOwnerCents)}/pt</p>
+          <p className="text-xs text-slate-500">Owner base payout per point</p>
         </div>
         <div className="rounded-2xl border border-slate-100 bg-slate-50/70 p-4 text-sm">
           <p className="text-xs uppercase tracking-[0.2em] text-slate-400">Estimated total owner payout</p>
@@ -256,19 +260,10 @@ export default function OwnerReadyStayPublishForm({
       </div>
 
       <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
-        <p>Base owner amount: {formatDollars(ownerPrice * rental.points_required)}</p>
-        <p>Base owner rate: {formatDollars(ownerPrice)} /pt</p>
-        {foundingOwnerBonusCentsPerPoint > 0 ? (
-          <>
-            <p>Founders Club bonus: {formatDollars(foundingOwnerBonusCentsPerPoint)} /pt · {formatDollars(foundingBonusTotal)} for this stay</p>
-            <p>Founders Club bonus amount: +{formatDollars(foundingBonusTotal)}</p>
-            <p className="mt-2 text-xs font-medium text-emerald-700">
-              Your Founders Club benefit adds {formatDollars(foundingBonusTotal)} to this stay.
-            </p>
-          </>
-        ) : null}
-        <p>Total owner rate: {formatDollars(ownerPrice + foundingOwnerBonusCentsPerPoint)} /pt</p>
-        <p className="mt-1 font-semibold">Total owner payout: {formatDollars(estimatedOwnerPayout)}</p>
+        <p>Selected owner base: {formatDollars(ownerPrice)} /pt · {formatDollars(ownerPrice * rental.points_required)} total</p>
+        <p>Founders bonus: {formatDollars(foundingOwnerBonusCentsPerPoint)}/pt · {formatDollars(foundingBonusTotal)} total</p>
+        <p className="font-semibold">Estimated total owner payout: {formatDollars(estimatedOwnerPayout)}</p>
+        <p>Hanna margin before processing fees and other costs: {formatDollars((caps.strictestCapCents - ownerPrice - foundingOwnerBonusCentsPerPoint) / 100)}/pt · {formatDollars((caps.strictestCapCents - ownerPrice - foundingOwnerBonusCentsPerPoint) * rental.points_required / 100)} total</p>
       </div>
 
       <div className="mt-6 rounded-2xl border border-slate-200 bg-white p-4 text-sm">

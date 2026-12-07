@@ -7,13 +7,10 @@ import {
   dvcAccommodationIdentityKey,
   getDvcAccommodationOptions,
 } from "../../../packages/pixiedvc-calculator/src/engine/accommodations";
-import {
-  FEE_PER_POINT,
-  getMaxOwnerPayout,
-  getStayGuestPriceCap,
-  getSuggestedOwnerPayouts,
-} from "@/lib/ready-stays/ownerPricing";
+import { getMaxOwnerPayout, getStayGuestPriceCap, getSuggestedOwnerPayouts } from "@/lib/ready-stays/ownerPricing";
 import { calculateReadyStayPayoutBreakdown } from "@/lib/ready-stays/payout-calculation";
+import { getDefaultReadyStayCheckout } from "@/lib/ready-stays/date-input";
+import { validateReadyStayRates } from "@/lib/ready-stays/price-policy";
 
 type ResortOption = {
   id: string;
@@ -103,30 +100,38 @@ export default function OwnerReservationForm({
   const pricing = useMemo(() => {
     if (!checkIn) return null;
 
-    const cap = getStayGuestPriceCap({ checkIn, checkOut: checkOut || null });
-    const maxOwnerPayout = getMaxOwnerPayout({ checkIn, checkOut: checkOut || null });
-    const suggestions = getSuggestedOwnerPayouts({ checkIn, checkOut: checkOut || null });
+    const resortCalculatorCode = selectedResort?.calculator_code ?? null;
+    const cap = getStayGuestPriceCap({ checkIn, checkOut: checkOut || null, resortCalculatorCode });
+    const maxOwnerPayout = getMaxOwnerPayout({ checkIn, checkOut: checkOut || null, resortCalculatorCode });
+    const suggestions = getSuggestedOwnerPayouts({ checkIn, checkOut: checkOut || null, resortCalculatorCode });
 
     return {
       seasonType: cap.seasonType,
       capDollars: cap.capDollars,
+      guestPricePerPointCents: Math.round(cap.capDollars * 100),
       maxOwnerPayout,
       suggestions,
     };
-  }, [checkIn, checkOut]);
+  }, [checkIn, checkOut, selectedResort?.calculator_code]);
 
   const ownerPayout = Number(ownerPayoutPerPoint);
   const ownerPayoutValid = Number.isFinite(ownerPayout) && ownerPayout > 0;
-  const payoutTooHigh = Boolean(pricing && ownerPayoutValid && ownerPayout > pricing.maxOwnerPayout);
+  const rateValidation = pricing && ownerPayoutValid
+    ? validateReadyStayRates({
+        guestPricePerPointCents: pricing.guestPricePerPointCents,
+        ownerBaseRatePerPointCents: Math.round(ownerPayout * 100),
+        foundingBonusPerPointCents: foundingOwnerBonusCentsPerPoint,
+      })
+    : null;
+  const payoutTooHigh = Boolean(rateValidation && !rateValidation.valid);
   const hasConfirmationNumber = confirmationNumber.trim().length > 0;
-  const guestPays = ownerPayoutValid ? ownerPayout + FEE_PER_POINT : null;
   const pointsCount = Number(points);
   const payoutBreakdown = ownerPayoutValid && Number.isFinite(pointsCount) && pointsCount > 0
     ? calculateReadyStayPayoutBreakdown({
         points: pointsCount,
         ownerBaseRatePerPointCents: Math.round(ownerPayout * 100),
         foundingBonusPerPointCents: foundingOwnerBonusCentsPerPoint,
-        guestPricePerPointCents: Math.round((ownerPayout + FEE_PER_POINT) * 100),
+        guestPricePerPointCents: pricing?.guestPricePerPointCents ?? 0,
       })
     : null;
   const totalOwnerPayout = payoutBreakdown?.ownerTotalCents == null ? null : payoutBreakdown.ownerTotalCents / 100;
@@ -297,8 +302,8 @@ export default function OwnerReservationForm({
       return;
     }
 
-    if (pricing && ownerPayout > pricing.maxOwnerPayout) {
-      setError(`Too high - the maximum allowed is ${formatDollars(pricing.maxOwnerPayout)}/pt for these dates.`);
+    if (rateValidation && !rateValidation.valid) {
+      setError(`Too high - the maximum allowed is ${formatDollars((rateValidation.maxBaseRatePerPointCents ?? 0) / 100)}/pt for these dates.`);
       return;
     }
 
@@ -348,7 +353,6 @@ export default function OwnerReservationForm({
           body: JSON.stringify({
             rental_id: createdRentalId,
             owner_price_per_point_cents: Math.round(ownerPayout * 100),
-            guest_price_per_point_cents: guestPays ? Math.round(guestPays * 100) : null,
           }),
         });
 
@@ -394,12 +398,12 @@ export default function OwnerReservationForm({
   };
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-4" autoComplete="off">
-      <div className="grid gap-4 md:grid-cols-2">
-        <label className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
+    <form onSubmit={handleSubmit} className="w-full min-w-0 space-y-4" autoComplete="off">
+      <div className="grid min-w-0 gap-4 md:grid-cols-2">
+        <label className="min-w-0 text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
           Resort
           <select
-            className="mt-2 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900"
+            className="mt-2 w-full max-w-full min-w-0 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900"
             value={resortId}
             onChange={(event) => {
               setResortId(event.target.value);
@@ -417,10 +421,10 @@ export default function OwnerReservationForm({
           </select>
         </label>
 
-        <label className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
+        <label className="min-w-0 text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
           Accommodation
           <select
-            className="mt-2 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900"
+            className="mt-2 w-full max-w-full min-w-0 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900"
             value={accommodationKey}
             onChange={(event) => setAccommodationKey(event.target.value)}
             required
@@ -439,30 +443,28 @@ export default function OwnerReservationForm({
         </label>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <label className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
+      <div className="grid min-w-0 gap-4 md:grid-cols-3">
+        <label className="min-w-0 text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
           Check-in
           <input
             type="date"
-            className="mt-2 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900"
+            className="mt-2 w-full max-w-full min-w-0 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900"
             value={checkIn}
             onChange={(event) => {
               const nextCheckIn = event.target.value;
               setCheckIn(nextCheckIn);
-              if (!checkOut && nextCheckIn) {
-                // Seed checkout with check-in so the native picker opens in the same month.
-                setCheckOut(nextCheckIn);
-              }
+              const nextCheckOut = getDefaultReadyStayCheckout(nextCheckIn, checkOut);
+              if (nextCheckOut && nextCheckOut !== checkOut) setCheckOut(nextCheckOut);
             }}
             required
           />
         </label>
 
-        <label className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
+        <label className="min-w-0 text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
           Check-out
           <input
             type="date"
-            className="mt-2 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900"
+            className="mt-2 w-full max-w-full min-w-0 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900"
             value={checkOut}
             onChange={(event) => setCheckOut(event.target.value)}
             min={checkIn || undefined}
@@ -470,13 +472,13 @@ export default function OwnerReservationForm({
           />
         </label>
 
-        <label className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
+        <label className="min-w-0 text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
           Points
           <input
             type="number"
             min="1"
             inputMode="numeric"
-            className="mt-2 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900"
+            className="mt-2 w-full max-w-full min-w-0 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900"
             value={points}
             onChange={(event) => {
               const nextValue = event.target.value;
@@ -519,15 +521,15 @@ export default function OwnerReservationForm({
           )}
         </div>
 
-        <label className="mt-3 block text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
-          Set your base payout
+        <label className="mt-3 block min-w-0 text-xs font-semibold uppercase tracking-[0.2em] text-slate-500">
+          Set your payout (owner base)
           <input
             type="number"
             min="1"
             step="0.01"
             inputMode="decimal"
             autoComplete="off"
-            className="mt-2 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900"
+            className="mt-2 w-full max-w-full min-w-0 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-900"
             value={ownerPayoutPerPoint}
             onChange={(event) => {
               const nextValue = event.target.value;
@@ -538,9 +540,9 @@ export default function OwnerReservationForm({
         </label>
         {pricing && checkIn && checkOut ? (
           <p className="mt-2 text-xs text-slate-500">
-            Max payout for these dates:{" "}
+            Maximum permitted owner base for these dates:{" "}
             <span className="font-semibold">{formatDollars(pricing.maxOwnerPayout)}/pt</span>. You can set any
-            lower amount — higher isn’t allowed.
+            lower amount — higher isn’t allowed. Guest listing price stays at the seasonal cap.
           </p>
         ) : (
           <p className="mt-2 text-xs text-slate-500">
@@ -579,22 +581,14 @@ export default function OwnerReservationForm({
         ) : null}
 
         <div className="mt-4 rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
-          <p>Owner base rate: {ownerPayoutValid ? `${formatDollars(ownerPayout)}/pt` : "—"}</p>
-          {foundingOwnerBonusCentsPerPoint > 0 ? (
-            <p>
-              Founders Club bonus: +{formatDollars(foundingOwnerBonusCentsPerPoint / 100)}/pt
-              {foundingBonusForStay !== null ? ` · ${formatDollars(foundingBonusForStay)} for this stay` : ""}
-            </p>
-          ) : null}
-          <p>Total owner rate: {ownerPayoutValid ? `${formatDollars(ownerPayout + foundingOwnerBonusCentsPerPoint / 100)}/pt` : "—"}</p>
+          <p>Guest listing price: {pricing ? `${formatDollars(pricing.guestPricePerPointCents / 100)}/pt` : "—"}</p>
+          <p>Maximum permitted owner base: {pricing ? `${formatDollars(pricing.maxOwnerPayout)}/pt` : "—"}</p>
+          <p>Selected owner base: {ownerPayoutValid ? `${formatDollars(ownerPayout)}/pt` : "—"}</p>
+          <p>Founders bonus: {formatDollars(foundingOwnerBonusCentsPerPoint / 100)}/pt{foundingBonusForStay !== null ? ` · ${formatDollars(foundingBonusForStay)} for this stay` : ""}</p>
           <p>Total owner payout: {totalOwnerPayout !== null ? formatDollars(totalOwnerPayout) : "—"}</p>
-          {foundingOwnerBonusCentsPerPoint > 0 && foundingBonusForStay !== null ? (
-            <p className="mt-2 text-xs font-medium text-emerald-700">
-              Your Founders Club benefit adds {formatDollars(foundingBonusForStay)} to this stay.
-            </p>
-          ) : null}
+          <p>Hanna margin before processing fees and other costs: {payoutBreakdown?.hannaMarginAfterBonusCents != null && pointsCount > 0 ? `${formatDollars(payoutBreakdown.hannaMarginAfterBonusCents / pointsCount / 100)}/pt · ${formatDollars(payoutBreakdown.hannaMarginAfterBonusCents / 100)} total` : "—"}</p>
           <p className="mt-2 text-xs text-slate-500">
-            Heads up: guests pay a HannaDVC service fee on top of your payout.
+            Ready Stay season pricing differs from Custom Match Access tiers. The guest price is set by the season and resort cap; choosing a lower base payout increases HannaDVC’s margin before costs. An eligible Founders bonus is paid on top and does not raise the guest price.
           </p>
         </div>
       </div>

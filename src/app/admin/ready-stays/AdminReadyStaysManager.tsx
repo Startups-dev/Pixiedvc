@@ -3,7 +3,6 @@
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { calculateReadyStayPayoutBreakdown } from '@/lib/ready-stays/payout-calculation';
-import { FEE_PER_POINT_CENTS } from '@/lib/ready-stays/ownerPricing';
 
 type ResortOption = {
   id: string;
@@ -235,7 +234,6 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
     const owner = Number.isFinite(nextOwnerPrice) ? Math.max(0, Math.round(nextOwnerPrice * 100)) : 0;
     setRowEditor(id, {
       owner_price_per_point_cents: owner,
-      guest_price_per_point_cents: owner + FEE_PER_POINT_CENTS,
     });
   }
 
@@ -429,7 +427,7 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
             </button>
           </div>
           <p className="md:col-span-2 text-[11px] text-[#8e8ea0]">
-            Lowering owner price lowers the guest-facing listing price for this stay. Home placement is enabled by default for launch visibility.
+            Guest listing price is set separately from the owner base payout. Changing the base does not change guest price; Home placement is enabled by default for launch visibility.
           </p>
         </section>
       ) : null}

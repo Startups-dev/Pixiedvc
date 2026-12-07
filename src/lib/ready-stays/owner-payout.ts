@@ -31,6 +31,20 @@ export function computeReadyStayOwnerPayout(params: {
   };
 }
 
+export function resolveReadyStayCommittedBonusPerPointCents(params: {
+  committedBonusCents: number | null;
+  owner: FoundingOwnerBonusFields | null;
+  verificationSubmittedAt?: string | null;
+  createdAt?: string | null;
+  fallbackAt: Date;
+}) {
+  const { committedBonusCents, owner, verificationSubmittedAt, createdAt, fallbackAt } = params;
+  return committedBonusCents ?? getActiveFoundingOwnerBonusCents(
+    owner,
+    new Date(verificationSubmittedAt ?? createdAt ?? fallbackAt),
+  );
+}
+
 export async function lockReadyStayOwnerPayout(params: {
   adminClient: SupabaseClient;
   readyStayId: string;
@@ -62,10 +76,13 @@ export async function lockReadyStayOwnerPayout(params: {
     standardRateCents: Number(stay.owner_price_per_point_cents),
     owner,
     soldAt,
-    committedBonusCents: stay.founding_bonus_per_point_cents ?? getActiveFoundingOwnerBonusCents(
+    committedBonusCents: resolveReadyStayCommittedBonusPerPointCents({
+      committedBonusCents: stay.founding_bonus_per_point_cents,
       owner,
-      new Date(stay.verification_submitted_at ?? stay.created_at ?? soldAt),
-    ),
+      verificationSubmittedAt: stay.verification_submitted_at,
+      createdAt: stay.created_at,
+      fallbackAt: soldAt,
+    }),
   });
   const { data: rental, error: rentalError } = await adminClient.from("rentals")
     .select("id, match_id, rental_amount_cents")

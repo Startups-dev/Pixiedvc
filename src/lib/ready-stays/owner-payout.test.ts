@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { computeReadyStayOwnerPayout, lockReadyStayOwnerPayout } from "./owner-payout";
+import { computeReadyStayOwnerPayout, lockReadyStayOwnerPayout, resolveReadyStayCommittedBonusPerPointCents } from "./owner-payout";
 import { calculateReadyStayPayoutBreakdown } from "./payout-calculation";
 
 const owner = {
@@ -10,6 +10,16 @@ const owner = {
 };
 
 describe("Ready Stay founding owner payout", () => {
+  it("resolves a legacy NULL snapshot at its stored submission time, not the current time", () => {
+    expect(resolveReadyStayCommittedBonusPerPointCents({
+      committedBonusCents: null,
+      owner: { ...owner, founding_owner_bonus_expires_at: "2026-12-01T12:00:00.000Z" },
+      verificationSubmittedAt: "2026-11-01T12:00:00.000Z",
+      createdAt: "2026-10-20T12:00:00.000Z",
+      fallbackAt: new Date("2027-01-01T00:00:00.000Z"),
+    })).toBe(200);
+  });
+
   it("adds $2 above the selected rate without a cap even at a low margin", () => {
     const result = computeReadyStayOwnerPayout({ points: 26, standardRateCents: 2300, owner, soldAt: new Date("2027-01-01") });
     expect(result).toMatchObject({ standardRateCents: 2300, bonusCents: 200, rateCents: 2500, totalCents: 65000 });

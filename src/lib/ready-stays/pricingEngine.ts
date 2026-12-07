@@ -1,10 +1,11 @@
 import { getReadyStayPricingBand } from "@/lib/ready-stays/pricing";
 import { getResortModifierDollars } from "@/lib/ready-stays/resortModifiers";
+import { PLATFORM_FEE_PER_POINT_CENTS, PLATFORM_FEE_PER_POINT_DOLLARS } from "@/lib/platform-pricing";
 
 const DOLLARS_TO_CENTS = 100;
 
-export const FEE_PER_POINT = 7;
-export const FEE_PER_POINT_CENTS = FEE_PER_POINT * DOLLARS_TO_CENTS;
+export const FEE_PER_POINT = PLATFORM_FEE_PER_POINT_DOLLARS;
+export const FEE_PER_POINT_CENTS = PLATFORM_FEE_PER_POINT_CENTS;
 
 function parseYmdToUtcDate(value: string) {
   const [year, month, day] = value.split("-").map(Number);

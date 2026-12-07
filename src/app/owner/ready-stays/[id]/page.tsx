@@ -7,7 +7,6 @@ import ReadyStayMarkdownForm from "@/components/owner/ReadyStayMarkdownForm";
 import OwnerPageHeader from "@/components/owner/shared/OwnerPageHeader";
 import { buildOwnerReadyStayListItems, type OwnerReadyStayListItem } from "@/lib/owner/secondary-subpages";
 import { getActiveFoundingOwnerBonusCents } from "@/lib/founding-owner-bonus";
-import { FEE_PER_POINT_CENTS } from "@/lib/ready-stays/ownerPricing";
 import { calculateReadyStayPayoutBreakdown, getLockedReadyStayFoundingBonusPerPointCents } from "@/lib/ready-stays/payout-calculation";
 
 function formatDate(value: string | null) {
@@ -68,7 +67,7 @@ export default async function OwnerReadyStayDetailPage({
   const { data: readyStay } = await supabase
     .from("ready_stays")
     .select(
-      "id, rental_id, status, verification_status, verification_submitted_at, verification_review_notes, check_in, check_out, room_type, points, owner_price_per_point_cents, founding_bonus_per_point_cents, created_at, updated_at, reservation_proof_uploaded_at, is_visible_publicly, slug, title, image_url, expires_at, locked_until, resorts(name, slug, calculator_code)",
+      "id, rental_id, status, verification_status, verification_submitted_at, verification_review_notes, check_in, check_out, room_type, points, owner_price_per_point_cents, guest_price_per_point_cents, founding_bonus_per_point_cents, created_at, updated_at, reservation_proof_uploaded_at, is_visible_publicly, slug, title, image_url, expires_at, locked_until, resorts(name, slug, calculator_code)",
     )
     .eq("id", params.id)
     .eq("owner_id", user.id)
@@ -116,7 +115,7 @@ export default async function OwnerReadyStayDetailPage({
     points,
     ownerBaseRatePerPointCents: baseRate,
     foundingBonusPerPointCents: bonusRate,
-    guestPricePerPointCents: Number(readyStay.owner_price_per_point_cents ?? 0) + FEE_PER_POINT_CENTS,
+    guestPricePerPointCents: Number(readyStay.guest_price_per_point_cents ?? 0),
     lockedOwnerTotalRatePerPointCents: readyStay.status === "sold" ? storedRental?.owner_rate_per_point_cents : null,
     lockedOwnerTotalCents: readyStay.status === "sold"
       ? (storedRental?.owner_total_cents ?? storedRental?.rental_amount_cents)
@@ -251,6 +250,7 @@ export default async function OwnerReadyStayDetailPage({
             <ReadyStayMarkdownForm
               readyStayId={readyStay.id}
               initialOwnerPricePerPointCents={ownerPrice}
+              guestPricePerPointCents={Number(readyStay.guest_price_per_point_cents ?? 0)}
               points={points}
               foundingBonusPerPointCents={readyStay.status === "sold" ? (bonusRate ?? 0) : committedBonus}
             />

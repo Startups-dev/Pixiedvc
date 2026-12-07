@@ -4,6 +4,10 @@ import { isUserAdmin } from "@/lib/admin";
 import { isOwnerLifecycleActive } from "@/lib/owner/lifecycle";
 import { READY_STAYS_SHOWCASE_FLAGS } from "@/lib/ready-stays/showcase-config";
 import { FEE_PER_POINT_CENTS } from "@/lib/ready-stays/ownerPricing";
+import { computeCapsForStay } from "@/lib/ready-stays/pricingEngine";
+import { validateReadyStayRates } from "@/lib/ready-stays/price-policy";
+import { resolveReadyStayCommittedBonusPerPointCents } from "@/lib/ready-stays/owner-payout";
+import type { FoundingOwnerBonusFields } from "@/lib/founding-owner-bonus";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 
@@ -117,9 +121,9 @@ function normalizePayload(payload: ReadyStayMutationPayload, createMode = false)
   let ownerPriceForSave = normalizedOwnerPrice;
   let guestPriceForSave = normalizedGuestPrice;
 
-  if (normalizedOwnerPrice != null) {
+  if (createMode && normalizedOwnerPrice != null) {
     guestPriceForSave = normalizedOwnerPrice + FEE_PER_POINT_CENTS;
-  } else if (normalizedGuestPrice != null) {
+  } else if (createMode && normalizedGuestPrice != null) {
     ownerPriceForSave = normalizedGuestPrice - FEE_PER_POINT_CENTS;
   }
 
@@ -308,7 +312,7 @@ export async function PATCH(request: Request) {
 
   const { data: currentReadyStay, error: currentReadyStayError } = await guard.adminClient
     .from("ready_stays")
-    .select("id, status, verification_status")
+    .select("id, status, verification_status, owner_id, points, check_in, check_out, owner_price_per_point_cents, guest_price_per_point_cents, founding_bonus_per_point_cents, verification_submitted_at, created_at, resorts(calculator_code)")
     .eq("id", payload.id)
     .maybeSingle();
 
@@ -337,6 +341,58 @@ export async function PATCH(request: Request) {
     );
   }
 
+  const editingRates = payload.owner_price_per_point_cents !== undefined || payload.guest_price_per_point_cents !== undefined;
+  if (editingRates) {
+    const ownerBaseRatePerPointCents = payload.owner_price_per_point_cents ?? currentReadyStay.owner_price_per_point_cents;
+    const guestPricePerPointCents = payload.guest_price_per_point_cents ?? currentReadyStay.guest_price_per_point_cents;
+    if (!Number.isSafeInteger(Number(ownerBaseRatePerPointCents)) || !Number.isSafeInteger(Number(guestPricePerPointCents))) {
+      return NextResponse.json({ error: "A saved guest price and integer owner base rate are required to edit Ready Stay pricing." }, { status: 400 });
+    }
+
+    let ownerBonus: FoundingOwnerBonusFields | null = null;
+    if (currentReadyStay.founding_bonus_per_point_cents == null && currentReadyStay.owner_id) {
+      let ownerResult = await guard.adminClient.from("owners")
+        .select("id, founding_owner_bonus_cents_per_point, founding_owner_bonus_started_at, founding_owner_bonus_expires_at")
+        .eq("user_id", currentReadyStay.owner_id).maybeSingle();
+      if (ownerResult.error) return NextResponse.json({ error: "Unable to verify the Ready Stay Founders snapshot." }, { status: 500 });
+      if (!ownerResult.data) {
+        ownerResult = await guard.adminClient.from("owners")
+          .select("id, founding_owner_bonus_cents_per_point, founding_owner_bonus_started_at, founding_owner_bonus_expires_at")
+          .eq("id", currentReadyStay.owner_id).maybeSingle();
+        if (ownerResult.error) return NextResponse.json({ error: "Unable to verify the Ready Stay Founders snapshot." }, { status: 500 });
+      }
+      ownerBonus = ownerResult.data;
+    }
+    const foundingBonusPerPointCents = resolveReadyStayCommittedBonusPerPointCents({
+      committedBonusCents: currentReadyStay.founding_bonus_per_point_cents ?? null,
+      owner: ownerBonus,
+      verificationSubmittedAt: currentReadyStay.verification_submitted_at,
+      createdAt: currentReadyStay.created_at,
+      fallbackAt: new Date(),
+    });
+    const ratesValid = validateReadyStayRates({
+      guestPricePerPointCents: Number(guestPricePerPointCents),
+      ownerBaseRatePerPointCents: Number(ownerBaseRatePerPointCents),
+      foundingBonusPerPointCents,
+    });
+    if (!ratesValid.valid) {
+      return NextResponse.json({ error: "Owner base and committed Founders bonus must fit within the listing's guest price." }, { status: 400 });
+    }
+
+    if (payload.guest_price_per_point_cents !== undefined) {
+      const nestedResort = currentReadyStay.resorts;
+      const resort = Array.isArray(nestedResort) ? nestedResort[0] : nestedResort;
+      const cap = computeCapsForStay({
+        checkIn: payload.check_in ?? currentReadyStay.check_in,
+        checkOut: payload.check_out ?? currentReadyStay.check_out,
+        resortCalculatorCode: resort?.calculator_code ?? null,
+      });
+      if (Number(guestPricePerPointCents) > cap.strictestCapCents) {
+        return NextResponse.json({ error: "Guest price exceeds the authoritative season and resort cap." }, { status: 400 });
+      }
+    }
+  }
+
   const dateError = validateDates(payload);
   if (dateError) return NextResponse.json({ error: dateError }, { status: 400 });
 
@@ -354,10 +410,11 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: readyStayError.message }, { status: 500 });
     }
 
-    const nestedOwners = readyStay?.owner?.owners;
-    const ownerLifecycleStatus = Array.isArray(nestedOwners)
-      ? nestedOwners[0]?.lifecycle_status ?? "active"
-      : nestedOwners?.lifecycle_status ?? "active";
+    const nestedProfiles = readyStay?.owner;
+    const profile = Array.isArray(nestedProfiles) ? nestedProfiles[0] : nestedProfiles;
+    const nestedOwners = profile?.owners;
+    const owner = Array.isArray(nestedOwners) ? nestedOwners[0] : nestedOwners;
+    const ownerLifecycleStatus = owner?.lifecycle_status ?? "active";
 
     if (ownerLifecycleStatus !== "active") {
       return NextResponse.json({ error: "Owner account is not active for new Ready Stay listings." }, { status: 409 });

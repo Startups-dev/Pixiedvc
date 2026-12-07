@@ -20,6 +20,8 @@ vi.mock("@/lib/supabase-server", () => ({
 }));
 
 vi.mock("@/lib/ready-stays/pricing", () => ({
+  READY_STAY_PLATFORM_FEE_PER_POINT_CENTS: 700,
+  READY_STAY_PLATFORM_FEE_PER_POINT_DOLLARS: 7,
   getReadyStayPricingBand: vi.fn(() => ({
     seasonType: "normal",
     minOwnerCents: 1900,
@@ -242,7 +244,10 @@ describe("POST /api/owner/ready-stays", () => {
       body: JSON.stringify({
         rental_id: "rental-1",
         owner_price_per_point_cents: 2100,
+        guest_price_per_point_cents: 1,
         founding_bonus_per_point_cents: 9999,
+        total_owner_payout_per_point_cents: 999999,
+        eligibility_timestamp: "2000-01-01T00:00:00.000Z",
       }),
     });
 
@@ -298,19 +303,19 @@ describe("POST /api/owner/ready-stays", () => {
     if (existingId) expect(await response.json()).toMatchObject({ ok: true, id: existingId, alreadyListed: true });
   });
 
-  test("copies exact calculator accommodation identity from rental to Ready Stay", async () => {
+  test("copies calculator identity and applies the production RVA resort modifier", async () => {
     const rentalsMaybeSingle = vi.fn().mockResolvedValue({
       data: {
         id: "rental-1",
         owner_user_id: "owner-1",
         resort_id: "resort-1",
-        resort_code: "BLT",
+        resort_code: "RVA",
         check_in: "2026-09-01",
         check_out: "2026-09-03",
         points_required: 32,
-        room_type: "Deluxe Studio - Lake View",
-        calculator_room_code: "STUDIO",
-        calculator_view_code: "L",
+        room_type: "Deluxe Studio - Preferred View",
+        calculator_room_code: "DELUXESTUDIO",
+        calculator_view_code: "P",
         match_id: null,
       },
       error: null,
@@ -346,7 +351,7 @@ describe("POST /api/owner/ready-stays", () => {
       }
       if (table === "resorts") {
         const resortsMaybeSingle = vi.fn().mockResolvedValue({
-          data: { name: "Bay Lake Tower", slug: "bay-lake-tower", calculator_code: "BLT" },
+          data: { name: "Disney's Riviera Resort", slug: "riviera-resort", calculator_code: "RVA" },
           error: null,
         });
         return { select: vi.fn(() => ({ eq: vi.fn(() => ({ maybeSingle: resortsMaybeSingle })) })) };
@@ -400,11 +405,11 @@ describe("POST /api/owner/ready-stays", () => {
     expect(readyStaysInsertMock).toHaveBeenCalledWith(
       expect.objectContaining({
         points: 32,
-        room_type: "Deluxe Studio - Lake View",
-        calculator_room_code: "STUDIO",
-        calculator_view_code: "L",
+        room_type: "Deluxe Studio - Preferred View",
+        calculator_room_code: "DELUXESTUDIO",
+        calculator_view_code: "P",
         owner_price_per_point_cents: 2100,
-        guest_price_per_point_cents: 2800,
+        guest_price_per_point_cents: 3200,
         founding_bonus_per_point_cents: 200,
       }),
     );
@@ -432,6 +437,24 @@ describe("POST /api/owner/ready-stays", () => {
         calculator_view_code: null,
       }),
     );
+  });
+
+  test("ignores client guest price, bonus and total and rejects an above-cap base", async () => {
+    const response = await POST(new NextRequest("http://localhost/api/owner/ready-stays", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        rental_id: "rental-1",
+        owner_price_per_point_cents: 2801,
+        guest_price_per_point_cents: 100000,
+        founding_bonus_per_point_cents: 0,
+        total_owner_payout_per_point_cents: 1,
+        eligibility_timestamp: "2000-01-01T00:00:00.000Z",
+      }),
+    }));
+
+    expect(response.status).toBe(400);
+    expect(readyStaysInsertMock).not.toHaveBeenCalled();
   });
 
   test("rejects malformed calculator identity when publishing a structured rental", async () => {
@@ -531,7 +554,7 @@ describe("POST /api/owner/ready-stays", () => {
 });
 
 describe("PATCH /api/owner/ready-stays pricing", () => {
-  test("saves the owner base rate and guest fee without folding in the Founders bonus", async () => {
+  test("saves a lower base without changing the saved guest price or bonus snapshot", async () => {
     const update = vi.fn(() => ({ eq: vi.fn(() => ({ eq: vi.fn().mockResolvedValue({ error: null }) })) }));
     supabaseMock = {
       auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "owner-1" } }, error: null }) },
@@ -540,7 +563,11 @@ describe("PATCH /api/owner/ready-stays pricing", () => {
         return {
           select: vi.fn(() => ({
             eq: vi.fn(() => ({ maybeSingle: vi.fn().mockResolvedValue({
-              data: { id: "ready-1", owner_id: "owner-1", check_in: "2027-01-18", check_out: "2027-01-20", status: "draft" },
+              data: {
+                id: "ready-1", owner_id: "owner-1", check_in: "2027-01-18", check_out: "2027-01-20", status: "draft",
+                points: 26, guest_price_per_point_cents: 3000, founding_bonus_per_point_cents: 200,
+                verification_submitted_at: "2026-11-01T00:00:00.000Z", created_at: "2026-10-01T00:00:00.000Z",
+              },
               error: null,
             }) })),
           })),
@@ -552,11 +579,34 @@ describe("PATCH /api/owner/ready-stays pricing", () => {
     const response = await PATCH(new NextRequest("http://localhost/api/owner/ready-stays", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: "ready-1", owner_price_per_point_cents: 2300 }),
+      body: JSON.stringify({ id: "ready-1", owner_price_per_point_cents: 2200, guest_price_per_point_cents: 100000, founding_bonus_per_point_cents: 0 }),
     }));
 
     expect(response.status).toBe(200);
-    expect(update).toHaveBeenCalledWith({ owner_price_per_point_cents: 2300, guest_price_per_point_cents: 3000 });
+    expect(update).toHaveBeenCalledWith({ owner_price_per_point_cents: 2200 });
     expect(update).not.toHaveBeenCalledWith(expect.objectContaining({ founding_bonus_per_point_cents: expect.anything() }));
+  });
+
+  test("rejects an above-cap owner edit against the saved guest rate and committed bonus", async () => {
+    const update = vi.fn();
+    supabaseMock = {
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "owner-1" } }, error: null }) },
+      from: vi.fn(() => ({
+        select: vi.fn(() => ({ eq: vi.fn(() => ({ maybeSingle: vi.fn().mockResolvedValue({
+          data: {
+            id: "ready-1", owner_id: "owner-1", check_in: "2027-01-18", check_out: "2027-01-20", status: "draft",
+            points: 26, guest_price_per_point_cents: 3000, founding_bonus_per_point_cents: 200,
+            verification_submitted_at: "2026-11-01T00:00:00.000Z", created_at: "2026-10-01T00:00:00.000Z",
+          }, error: null,
+        }) })) })),
+        update,
+      })),
+    };
+    const response = await PATCH(new NextRequest("http://localhost/api/owner/ready-stays", {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "ready-1", owner_price_per_point_cents: 2301, founding_bonus_per_point_cents: 0 }),
+    }));
+    expect(response.status).toBe(400);
+    expect(update).not.toHaveBeenCalled();
   });
 });

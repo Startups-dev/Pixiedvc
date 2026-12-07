@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { isOwnerLifecycleActive } from "@/lib/owner/lifecycle";
-import { getMaxOwnerPayout } from "@/lib/ready-stays/ownerPricing";
 import { resolveReadyStayFoundingBonusSnapshot } from "@/lib/ready-stays/founding-bonus-snapshot";
-import { computeCapsForStay, FEE_PER_POINT_CENTS } from "@/lib/ready-stays/pricingEngine";
+import { computeCapsForStay } from "@/lib/ready-stays/pricingEngine";
+import { validateReadyStayRates } from "@/lib/ready-stays/price-policy";
+import { resolveReadyStayCommittedBonusPerPointCents } from "@/lib/ready-stays/owner-payout";
+import type { FoundingOwnerBonusFields } from "@/lib/founding-owner-bonus";
 import { isValidDvcAccommodationIdentity } from "../../../../../packages/pixiedvc-calculator/src/engine/accommodations";
 import type { RoomCode, ViewCode } from "../../../../../packages/pixiedvc-calculator/src/engine/types";
 
@@ -38,7 +40,7 @@ export async function POST(request: NextRequest) {
   const rentalId = typeof payload?.rental_id === "string" ? payload.rental_id.trim() : "";
   const ownerPrice = Number(payload?.owner_price_per_point_cents);
 
-  if (!rentalId || !Number.isFinite(ownerPrice)) {
+  if (!rentalId || !Number.isSafeInteger(ownerPrice)) {
     return NextResponse.json({ error: "Missing rental or pricing." }, { status: 400 });
   }
   if (ownerPrice <= 0) {
@@ -129,29 +131,8 @@ export async function POST(request: NextRequest) {
     resortCalculatorCode: resort?.calculator_code ?? null,
   });
   const maxOwnerPayoutCents = caps.maxOwnerPayoutStrictestCents;
+  const guestPrice = caps.strictestCapCents;
   const minOwnerCents = GLOBAL_MIN_OWNER_CENTS;
-
-  if (ownerPrice < minOwnerCents) {
-    return NextResponse.json(
-      {
-        error: `Owner price below minimum. Minimum is $${(minOwnerCents / 100).toFixed(2)}/pt.`,
-      },
-      { status: 400 },
-    );
-  }
-
-  if (ownerPrice > maxOwnerPayoutCents) {
-    return NextResponse.json(
-      {
-        error:
-          `Owner price above maximum for these dates/resort. ` +
-          `Max is $${(maxOwnerPayoutCents / 100).toFixed(2)}/pt.`,
-      },
-      { status: 400 },
-    );
-  }
-
-  const guestPrice = ownerPrice + FEE_PER_POINT_CENTS;
 
   const proofUploadedAt = new Date().toISOString();
   const foundingBonusSnapshot = resolveReadyStayFoundingBonusSnapshot({
@@ -164,6 +145,23 @@ export async function POST(request: NextRequest) {
     owner: ownerRecord,
     now: new Date(proofUploadedAt),
   });
+  const rateValidation = validateReadyStayRates({
+    guestPricePerPointCents: guestPrice,
+    ownerBaseRatePerPointCents: ownerPrice,
+    foundingBonusPerPointCents: foundingBonusSnapshot.foundingBonusPerPointCents ?? 0,
+  });
+  if (ownerPrice < minOwnerCents) {
+    return NextResponse.json(
+      { error: `Owner price below minimum. Minimum is $${(minOwnerCents / 100).toFixed(2)}/pt.` },
+      { status: 400 },
+    );
+  }
+  if (!rateValidation.valid) {
+    return NextResponse.json(
+      { error: `Owner base and Founders bonus exceed the maximum for these dates/resort. Max base is $${(maxOwnerPayoutCents / 100).toFixed(2)}/pt.` },
+      { status: 400 },
+    );
+  }
 
   const { data: createdReadyStay, error: insertError } = await supabase
     .from("ready_stays")
@@ -234,7 +232,7 @@ export async function PATCH(request: NextRequest) {
   const readyStayId = typeof payload?.id === "string" ? payload.id.trim() : "";
   const ownerPrice = Number(payload?.owner_price_per_point_cents);
 
-  if (!readyStayId || !Number.isFinite(ownerPrice)) {
+  if (!readyStayId || !Number.isSafeInteger(ownerPrice)) {
     return NextResponse.json({ error: "Missing listing id or pricing." }, { status: 400 });
   }
   if (ownerPrice <= 0) {
@@ -243,7 +241,7 @@ export async function PATCH(request: NextRequest) {
 
   const { data: readyStay, error: readyStayError } = await supabase
     .from("ready_stays")
-    .select("id, owner_id, check_in, check_out, status")
+    .select("id, owner_id, check_in, check_out, status, points, guest_price_per_point_cents, founding_bonus_per_point_cents, verification_submitted_at, created_at")
     .eq("id", readyStayId)
     .maybeSingle();
 
@@ -255,9 +253,6 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: "This listing can no longer be repriced." }, { status: 400 });
   }
 
-  const maxOwnerCents = Math.round(
-    getMaxOwnerPayout({ checkIn: readyStay.check_in, checkOut: readyStay.check_out }) * 100,
-  );
   const minOwnerCents = GLOBAL_MIN_OWNER_CENTS;
 
   if (ownerPrice < minOwnerCents) {
@@ -269,24 +264,35 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
-  if (ownerPrice > maxOwnerCents) {
-    return NextResponse.json(
-      {
-        error:
-          `Owner price above maximum for these dates/resort. ` +
-          `Max is $${(maxOwnerCents / 100).toFixed(2)}/pt.`,
-      },
-      { status: 400 },
-    );
+  const guestPrice = readyStay.guest_price_per_point_cents;
+  let ownerBonus: FoundingOwnerBonusFields | null = null;
+  if (readyStay.founding_bonus_per_point_cents == null) {
+    const { data, error } = await supabase.from("owners")
+      .select("founding_owner_bonus_cents_per_point, founding_owner_bonus_started_at, founding_owner_bonus_expires_at")
+      .eq("user_id", user.id).maybeSingle();
+    if (error) return NextResponse.json({ error: "Unable to verify the Founders bonus for this listing." }, { status: 500 });
+    ownerBonus = data;
   }
-
-  const guestPrice = ownerPrice + FEE_PER_POINT_CENTS;
+  const bonusPerPointCents = resolveReadyStayCommittedBonusPerPointCents({
+    committedBonusCents: readyStay.founding_bonus_per_point_cents,
+    owner: ownerBonus,
+    verificationSubmittedAt: readyStay.verification_submitted_at,
+    createdAt: readyStay.created_at,
+    fallbackAt: new Date(),
+  });
+  const rateValidation = validateReadyStayRates({
+    guestPricePerPointCents: Number(guestPrice),
+    ownerBaseRatePerPointCents: ownerPrice,
+    foundingBonusPerPointCents: bonusPerPointCents,
+  });
+  if (!rateValidation.valid) {
+    return NextResponse.json({ error: "Owner base and Founders bonus exceed this listing's saved guest price." }, { status: 400 });
+  }
 
   const { error: updateError } = await supabase
     .from("ready_stays")
     .update({
       owner_price_per_point_cents: ownerPrice,
-      guest_price_per_point_cents: guestPrice,
     })
     .eq("id", readyStayId)
     .eq("owner_id", user.id);
