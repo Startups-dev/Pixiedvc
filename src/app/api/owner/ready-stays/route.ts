@@ -6,6 +6,7 @@ import { resolveReadyStayFoundingBonusSnapshot } from "@/lib/ready-stays/foundin
 import { computeCapsForStay } from "@/lib/ready-stays/pricingEngine";
 import { validateReadyStayRates } from "@/lib/ready-stays/price-policy";
 import { resolveReadyStayCommittedBonusPerPointCents } from "@/lib/ready-stays/owner-payout";
+import { hasReadyStayExpiredBookingWindow } from "@/lib/ready-stays/effective-status";
 import type { FoundingOwnerBonusFields } from "@/lib/founding-owner-bonus";
 import { isValidDvcAccommodationIdentity } from "../../../../../packages/pixiedvc-calculator/src/engine/accommodations";
 import type { RoomCode, ViewCode } from "../../../../../packages/pixiedvc-calculator/src/engine/types";
@@ -63,6 +64,9 @@ export async function POST(request: NextRequest) {
 
   if (!rental.resort_id || !rental.check_in || !rental.check_out || !rental.room_type || !rental.points_required) {
     return NextResponse.json({ error: "Reservation details missing." }, { status: 400 });
+  }
+  if (hasReadyStayExpiredBookingWindow({ check_out: rental.check_out })) {
+    return NextResponse.json({ error: "This reservation has passed the Ready Stay booking cutoff and cannot be listed." }, { status: 409 });
   }
 
   const { data: resort, error: resortError } = await supabase
@@ -241,12 +245,16 @@ export async function PATCH(request: NextRequest) {
 
   const { data: readyStay, error: readyStayError } = await supabase
     .from("ready_stays")
-    .select("id, owner_id, check_in, check_out, status, points, guest_price_per_point_cents, founding_bonus_per_point_cents, verification_submitted_at, created_at")
+    .select("id, owner_id, check_in, check_out, expires_at, status, points, guest_price_per_point_cents, founding_bonus_per_point_cents, verification_submitted_at, created_at")
     .eq("id", readyStayId)
     .maybeSingle();
 
   if (readyStayError || !readyStay || readyStay.owner_id !== user.id) {
     return NextResponse.json({ error: "Listing not found." }, { status: 404 });
+  }
+
+  if (hasReadyStayExpiredBookingWindow({ check_out: readyStay.check_out, expires_at: readyStay.expires_at })) {
+    return NextResponse.json({ error: "This Ready Stay has expired and can no longer be repriced or republished." }, { status: 409 });
   }
 
   if (["sold", "removed", "expired"].includes(readyStay.status)) {

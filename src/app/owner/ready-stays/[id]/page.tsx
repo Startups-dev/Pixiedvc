@@ -8,6 +8,7 @@ import OwnerPageHeader from "@/components/owner/shared/OwnerPageHeader";
 import { buildOwnerReadyStayListItems, type OwnerReadyStayListItem } from "@/lib/owner/secondary-subpages";
 import { getActiveFoundingOwnerBonusCents } from "@/lib/founding-owner-bonus";
 import { calculateReadyStayPayoutBreakdown, getLockedReadyStayFoundingBonusPerPointCents } from "@/lib/ready-stays/payout-calculation";
+import { resolveReadyStayEffectiveStatus } from "@/lib/ready-stays/effective-status";
 
 function formatDate(value: string | null) {
   if (!value) return "—";
@@ -67,7 +68,7 @@ export default async function OwnerReadyStayDetailPage({
   const { data: readyStay } = await supabase
     .from("ready_stays")
     .select(
-      "id, rental_id, status, verification_status, verification_submitted_at, verification_review_notes, check_in, check_out, room_type, points, owner_price_per_point_cents, guest_price_per_point_cents, founding_bonus_per_point_cents, created_at, updated_at, reservation_proof_uploaded_at, is_visible_publicly, slug, title, image_url, expires_at, locked_until, resorts(name, slug, calculator_code)",
+      "id, rental_id, status, verification_status, verification_submitted_at, verification_review_notes, booking_request_id, sold_booking_request_id, check_in, check_out, room_type, points, owner_price_per_point_cents, guest_price_per_point_cents, founding_bonus_per_point_cents, created_at, updated_at, reservation_proof_uploaded_at, is_visible_publicly, is_test_listing, slug, title, image_url, expires_at, locked_until, resorts(name, slug, calculator_code)",
     )
     .eq("id", params.id)
     .eq("owner_id", user.id)
@@ -88,6 +89,10 @@ export default async function OwnerReadyStayDetailPage({
     );
   }
 
+  const linkedBookingId = readyStay.sold_booking_request_id ?? readyStay.booking_request_id ?? null;
+  const { data: linkedBooking } = linkedBookingId
+    ? await supabase.from("booking_requests").select("status").eq("id", linkedBookingId).maybeSingle()
+    : { data: null };
   const points = Number(readyStay.points ?? 0);
   const ownerPrice = Number(readyStay.owner_price_per_point_cents ?? 0);
   const [{ data: foundingOwner }, { data: storedRental }] = await Promise.all([
@@ -95,29 +100,35 @@ export default async function OwnerReadyStayDetailPage({
       .select("founding_owner_bonus_cents_per_point, founding_owner_bonus_started_at, founding_owner_bonus_expires_at")
       .eq("user_id", user.id).maybeSingle(),
     readyStay.rental_id
-      ? supabase.from("rentals").select("owner_base_rate_per_point_cents, owner_founding_bonus_per_point_cents, owner_rate_per_point_cents, owner_total_cents, rental_amount_cents").eq("id", readyStay.rental_id).maybeSingle()
+      ? supabase.from("rentals").select("status, owner_base_rate_per_point_cents, owner_founding_bonus_per_point_cents, owner_rate_per_point_cents, owner_total_cents, rental_amount_cents").eq("id", readyStay.rental_id).maybeSingle()
       : Promise.resolve({ data: null }),
   ]);
+  const effective = resolveReadyStayEffectiveStatus({
+    ...readyStay,
+    booking_status: linkedBooking?.status ?? null,
+    source_rental_status: storedRental?.status ?? null,
+  });
+  const effectiveStatus = effective.effectiveStatus;
   const committedBonus = readyStay.founding_bonus_per_point_cents ?? getActiveFoundingOwnerBonusCents(
     foundingOwner,
     new Date(readyStay.verification_submitted_at ?? readyStay.created_at),
   );
-  const baseRate = readyStay.status === "sold"
+  const baseRate = effectiveStatus === "sold"
     ? Number(storedRental?.owner_base_rate_per_point_cents ?? ownerPrice)
     : ownerPrice;
-  const soldBonus = readyStay.status === "sold" ? getLockedReadyStayFoundingBonusPerPointCents({
+  const soldBonus = effectiveStatus === "sold" ? getLockedReadyStayFoundingBonusPerPointCents({
     ownerBaseRatePerPointCents: baseRate,
     ownerFoundingBonusPerPointCents: storedRental?.owner_founding_bonus_per_point_cents ?? readyStay.founding_bonus_per_point_cents,
     ownerTotalRatePerPointCents: storedRental?.owner_rate_per_point_cents,
   }) : committedBonus;
-  const bonusRate = readyStay.status === "sold" ? soldBonus : committedBonus;
+  const bonusRate = effectiveStatus === "sold" ? soldBonus : committedBonus;
   const payoutBreakdown = calculateReadyStayPayoutBreakdown({
     points,
     ownerBaseRatePerPointCents: baseRate,
     foundingBonusPerPointCents: bonusRate,
     guestPricePerPointCents: Number(readyStay.guest_price_per_point_cents ?? 0),
-    lockedOwnerTotalRatePerPointCents: readyStay.status === "sold" ? storedRental?.owner_rate_per_point_cents : null,
-    lockedOwnerTotalCents: readyStay.status === "sold"
+    lockedOwnerTotalRatePerPointCents: effectiveStatus === "sold" ? storedRental?.owner_rate_per_point_cents : null,
+    lockedOwnerTotalCents: effectiveStatus === "sold"
       ? (storedRental?.owner_total_cents ?? storedRental?.rental_amount_cents)
       : null,
   });
@@ -125,6 +136,8 @@ export default async function OwnerReadyStayDetailPage({
   const estimatedOwnerPayout = payoutBreakdown.ownerTotalCents ?? points * payoutRate;
   const [displayItem] = buildOwnerReadyStayListItems([{
     ...readyStay,
+    status: effectiveStatus,
+    source_rental_status: storedRental?.status ?? null,
     resorts: Array.isArray(readyStay.resorts) ? (readyStay.resorts[0] ?? null) : readyStay.resorts,
     owner_payout_rate_cents: payoutRate,
   }]);
@@ -187,7 +200,7 @@ export default async function OwnerReadyStayDetailPage({
               <p className="mt-1 text-xl font-semibold text-[#10224A]">{displayItem.pointsLabel}</p>
             </div>
             <div className="rounded-2xl bg-[#FBF8F1] px-5 py-4">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8992A3]">Base payout / point</p>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8992A3]">{effective.bookingStatusNeedsReview ? "Listing base / point" : "Base payout / point"}</p>
               <p className="mt-1 text-xl font-semibold text-[#10224A]">{formatCurrencyFromCents(baseRate)}</p>
               <p className="mt-1 text-xs text-[#667085]">{formatCurrencyFromCents(payoutBreakdown.ownerBaseTotalCents)} base amount</p>
             </div>
@@ -197,11 +210,11 @@ export default async function OwnerReadyStayDetailPage({
               <p className="mt-1 text-xs text-[#667085]">{formatCurrencyFromCents(payoutBreakdown.foundingBonusTotalCents)} for this stay</p>
             </div> : null}
             <div className="rounded-2xl bg-[#FBF8F1] px-5 py-4">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8992A3]">Total payout / point</p>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8992A3]">{effective.bookingStatusNeedsReview ? "Total listing estimate / point" : "Total payout / point"}</p>
               <p className="mt-1 text-xl font-semibold text-[#10224A]">{formatCurrencyFromCents(payoutRate)}</p>
             </div>
             <div className="rounded-2xl bg-[#F7F2E8] px-5 py-4">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#7A6B43]">Total owner payout</p>
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#7A6B43]">{effective.bookingStatusNeedsReview ? "Ready Stay listing estimate" : "Total owner payout"}</p>
               <p className="mt-1 text-xl font-semibold text-[#10224A]">{formatCurrencyFromCents(estimatedOwnerPayout)}</p>
             </div>
           </div>
@@ -243,20 +256,26 @@ export default async function OwnerReadyStayDetailPage({
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <h2 className="text-sm font-semibold uppercase tracking-[0.18em] text-[#10224A]">Payout Summary</h2>
-            <p className="mt-2 text-sm text-[#667085]">Adjust your base payout per point if this listing supports editing.</p>
+            <p className="mt-2 text-sm text-[#667085]">{effective.bookingStatusNeedsReview
+              ? "This listing expired without a Ready Stay sale reference, while its linked rental is marked booked. The amount below is only a Ready Stay listing estimate; review the rental booking and payout records for any obligation."
+              : effective.isExpired
+                ? "Historical estimate only. This listing expired without a recorded Ready Stay booking and did not earn this payout."
+                : "Adjust your base payout per point if this listing supports editing."}</p>
             </div>
           </div>
           <div className="mt-5 rounded-2xl bg-[#FBF8F1] p-5">
-            <ReadyStayMarkdownForm
+            {effective.isExpired ? <p className="text-sm font-semibold text-[#51607A]">{effective.bookingStatusNeedsReview
+              ? `Ready Stay listing estimate: ${formatCurrencyFromCents(estimatedOwnerPayout)}. Booking status needs review.`
+              : `Expired — not booked. Estimated owner payout: ${formatCurrencyFromCents(estimatedOwnerPayout)} · not earned.`}</p> : <ReadyStayMarkdownForm
               readyStayId={readyStay.id}
               initialOwnerPricePerPointCents={ownerPrice}
               guestPricePerPointCents={Number(readyStay.guest_price_per_point_cents ?? 0)}
               points={points}
-              foundingBonusPerPointCents={readyStay.status === "sold" ? (bonusRate ?? 0) : committedBonus}
-            />
+              foundingBonusPerPointCents={effectiveStatus === "sold" ? (bonusRate ?? 0) : committedBonus}
+            />}
           </div>
           <div className="mt-4 rounded-2xl bg-[#F7F2E8] px-5 py-4">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#7A6B43]">Estimated owner payout</p>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-[#7A6B43]">{effective.bookingStatusNeedsReview ? "Ready Stay listing estimate · review needed" : effective.isExpired ? "Historical estimate · not earned" : "Estimated owner payout"}</p>
             <p className="mt-1 text-2xl font-semibold text-[#10224A]">{formatCurrencyFromCents(estimatedOwnerPayout)}</p>
           </div>
         </Card>

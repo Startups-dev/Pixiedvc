@@ -47,14 +47,61 @@ function notification(overrides: Partial<NotificationRow>): NotificationRow {
 }
 
 describe("owner secondary subpage view models", () => {
+  it("moves expired unsold stays to history and labels the estimate as not earned", () => {
+    const [expired, future] = buildOwnerReadyStayListItems([
+      { id: "expired", status: "active", verification_status: "approved", check_in: "2026-08-30", check_out: "2026-09-03", room_type: "Studio", points: 32, owner_price_per_point_cents: 2300, updated_at: "2026-08-20", resorts: { name: "Bay Lake Tower" } },
+      { id: "future", status: "active", verification_status: "approved", check_in: "2027-08-30", check_out: "2027-09-03", room_type: "Studio", points: 32, owner_price_per_point_cents: 2300, updated_at: "2026-08-20", resorts: { name: "Bay Lake Tower" } },
+    ], new Date("2026-12-07T12:00:00.000Z"));
+
+    expect(expired.displayStatusLabel).toBe("Expired — not booked");
+    expect(expired.dateLabel).toBe("Aug 30, 2026 - Sep 3, 2026");
+    expect(expired.isHistoricalEstimate).toBe(true);
+    expect(expired.group).toBe("inactive");
+    expect(expired.publicHref).toBeNull();
+    expect(future.displayStatusLabel).toBe("LIVE");
+    expect(future.group).toBe("active");
+  });
+
+  it("keeps test listing visibility distinct from expiration", () => {
+    const [testExpired] = buildOwnerReadyStayListItems([
+      { id: "test-expired", status: "active", is_test_listing: true, verification_status: "approved", check_in: "2026-08-30", check_out: "2026-09-03", room_type: "Studio", points: 32, owner_price_per_point_cents: 2300, updated_at: "2026-08-20", resorts: { name: "Bay Lake Tower" } },
+    ], new Date("2026-12-07T12:00:00.000Z"));
+    expect(testExpired.displayStatusLabel).toBe("Test listing · Expired — not booked");
+  });
+
+  it("separates an expired Ready Stay estimate from a booked source rental requiring review", () => {
+    const [stay] = buildOwnerReadyStayListItems([
+      {
+        id: "ambiguous-expired",
+        status: "active",
+        verification_status: "approved",
+        check_in: "2026-09-01",
+        check_out: "2026-09-03",
+        room_type: "Studio",
+        points: 32,
+        owner_price_per_point_cents: 2300,
+        source_rental_status: "booked",
+        booking_request_id: null,
+        sold_booking_request_id: null,
+        updated_at: "2026-08-20",
+        resorts: { name: "Bay Lake Tower" },
+      },
+    ], new Date("2026-12-07T12:00:00.000Z"));
+
+    expect(stay.displayStatusLabel).toBe("Expired listing — booking status needs review");
+    expect(stay.bookingStatusNeedsReview).toBe(true);
+    expect(stay.estimatedOwnerPayoutLabel).toBe("$736");
+    expect(stay.isHistoricalEstimate).toBe(true);
+  });
+
   it("maps Ready Stay statuses without exposing raw enums", () => {
     const items = buildOwnerReadyStayListItems([
       {
         id: "stay-active",
         status: "active",
         verification_status: "approved",
-        check_in: "2026-10-10",
-        check_out: "2026-10-17",
+        check_in: "2027-10-10",
+        check_out: "2027-10-17",
         room_type: "Deluxe Studio",
         points: 120,
         owner_price_per_point_cents: 2000,

@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { calculateReadyStayPayoutBreakdown } from '@/lib/ready-stays/payout-calculation';
+import { resolveReadyStayEffectiveStatus } from '@/lib/ready-stays/effective-status';
 
 type ResortOption = {
   id: string;
@@ -40,6 +41,10 @@ export type ReadyStayRow = {
   cta_label: string | null;
   href: string | null;
   expires_at: string | null;
+  is_test_listing?: boolean | null;
+  source_rental_status?: string | null;
+  sold_booking_request_id?: string | null;
+  booking_request_id?: string | null;
   owner_id: string;
   rental_id: string;
   resort_id: string;
@@ -147,23 +152,31 @@ function PricingLine({ label, rate, total, emphasis = false }: {
   );
 }
 
+function isDateExpired(row: Pick<ReadyStayRow, 'status' | 'check_out'> & Partial<Pick<ReadyStayRow, 'expires_at' | 'sold_booking_request_id' | 'is_test_listing' | 'source_rental_status'>>) {
+  const effective = resolveReadyStayEffectiveStatus(row);
+  return effective.isExpired && !effective.isBooked;
+}
+
 function rowNeedsReview(row: ReadyStayRow) {
-  return !isHistoricalReadyStay(row) && (row.status === 'draft' || row.verification_status === 'proof_uploaded');
+  return !isHistoricalReadyStay(row) && !isDateExpired(row) && (row.status === 'draft' || row.verification_status === 'proof_uploaded');
 }
 
-export function isHistoricalReadyStay(row: Pick<ReadyStayRow, 'status' | 'verification_status'>) {
-  return row.verification_status === 'rejected' || ['sold', 'expired', 'removed'].includes(row.status);
+export function isHistoricalReadyStay(row: Pick<ReadyStayRow, 'status' | 'verification_status'> & Partial<Pick<ReadyStayRow, 'check_out' | 'expires_at' | 'sold_booking_request_id' | 'is_test_listing' | 'source_rental_status'>>) {
+  return row.verification_status === 'rejected' || ['sold', 'expired', 'removed'].includes(row.status) || (row.check_out ? isDateExpired({ ...row, check_out: row.check_out, expires_at: row.expires_at ?? null, sold_booking_request_id: row.sold_booking_request_id, is_test_listing: row.is_test_listing }) : false);
 }
 
-export function canEditReadyStayPricing(row: Pick<ReadyStayRow, 'status' | 'verification_status'>) {
+export function canEditReadyStayPricing(row: Pick<ReadyStayRow, 'status' | 'verification_status'> & Partial<Pick<ReadyStayRow, 'check_out' | 'expires_at' | 'sold_booking_request_id' | 'is_test_listing' | 'source_rental_status'>>) {
   return !isHistoricalReadyStay(row) && ['active', 'test', 'paused'].includes(row.status);
 }
 
-export function canSoftRemoveReadyStay(row: Pick<ReadyStayRow, 'status' | 'verification_status'>) {
+export function canSoftRemoveReadyStay(row: Pick<ReadyStayRow, 'status' | 'verification_status'> & Partial<Pick<ReadyStayRow, 'check_out' | 'expires_at' | 'sold_booking_request_id' | 'is_test_listing' | 'source_rental_status'>>) {
   return !isHistoricalReadyStay(row) && ['active', 'test', 'paused'].includes(row.status);
 }
 
 function getAdminStatusLabel(row: ReadyStayRow) {
+  const effective = resolveReadyStayEffectiveStatus(row);
+  if (effective.bookingStatusNeedsReview) return 'Expired listing — booking status needs review';
+  if (effective.isExpired && !effective.isBooked) return effective.isTestListing ? 'test listing · expired — not booked' : 'expired — not booked';
   if (rowNeedsReview(row)) return 'submitted';
   if (row.status === 'active') return 'live';
   if (row.status === 'sold') return 'sold';
@@ -454,7 +467,7 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
             ? payoutBreakdown.hannaMarginAfterBonusCents / row.points : null;
           const nights = Math.max(0, Math.round((Date.parse(row.check_out) - Date.parse(row.check_in)) / 86400000));
           const isDeclined = row.verification_status === 'rejected';
-          const isAccepted = row.status === 'active';
+          const isAccepted = row.status === 'active' && !isDateExpired(row);
           const canEditPricing = canEditReadyStayPricing(row);
           const canRemove = canSoftRemoveReadyStay(row);
 
@@ -548,6 +561,12 @@ function updateRowOwnerPrice(id: string, nextOwnerPrice: number) {
                           Decline
                         </button>
                       </>
+                    ) : isDateExpired(row) ? (
+                      <div className="rounded-xl border border-slate-700 bg-[#212121] px-4 py-3 text-sm text-slate-300">
+                        {resolveReadyStayEffectiveStatus(row).bookingStatusNeedsReview
+                          ? 'This listing expired, but its linked rental is marked booked. Review the rental booking and payout records.'
+                          : 'This listing expired and cannot be approved or republished.'}
+                      </div>
                     ) : isAccepted ? (
                       <>
                         <div className="rounded-xl border border-emerald-800/60 bg-emerald-950/40 px-4 py-3 text-sm text-emerald-200">

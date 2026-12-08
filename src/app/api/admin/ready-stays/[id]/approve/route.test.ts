@@ -13,6 +13,7 @@ const flags = vi.hoisted(() => ({
 let sessionClient: unknown;
 let adminClient: unknown;
 let updateReadyStay: ReturnType<typeof vi.fn>;
+let checkOutDate = "2027-01-20";
 
 vi.mock("@/lib/ready-stays/showcase-config", () => ({
   READY_STAYS_SHOWCASE_FLAGS: flags.value,
@@ -76,7 +77,8 @@ function makeAdminClient() {
                   status: "draft",
                   verification_status: "proof_uploaded",
                   reservation_proof_path: "proof.png",
-                  check_in: "2026-10-10",
+                  check_in: "2027-01-18",
+                  check_out: checkOutDate,
                   room_type: "Studio",
                   slug: null,
                   title: null,
@@ -105,6 +107,7 @@ function makeAdminClient() {
 describe("POST /api/admin/ready-stays/[id]/approve", () => {
   beforeEach(() => {
     flags.value.enableReadyStaysAdmin = true;
+    checkOutDate = "2027-01-20";
     flags.value.enableReadyStaysAdminPurge = false;
     sessionClient = makeSessionClient();
     adminClient = makeAdminClient();
@@ -144,5 +147,13 @@ describe("POST /api/admin/ready-stays/[id]/approve", () => {
       guest_price_per_point_cents: expect.anything(),
       founding_bonus_per_point_cents: expect.anything(),
     }));
+  });
+
+  test("refuses approval of a Ready Stay past the booking cutoff", async () => {
+    checkOutDate = "2020-01-20";
+    const response = await POST(new NextRequest("http://localhost"), { params: Promise.resolve({ id: "ready-1" }) });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "This Ready Stay has expired and cannot be approved or published." });
+    expect(updateReadyStay).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,7 @@
 import type { NotificationRow, OwnerMembership } from "@/lib/owner-data";
 import { POINT_STATUS_NOTIFICATION_TYPES, type PointStatusAction } from "@/lib/owner/point-status";
 import { isPublicReadyStayRow } from "@/lib/ready-stays/visibility";
+import { resolveReadyStayEffectiveStatus } from "@/lib/ready-stays/effective-status";
 import { resolveResortImage } from "@/lib/resort-image";
 import {
   getOwnerReadyStayStatusLabel,
@@ -28,6 +29,11 @@ export type OwnerReadyStayListInput = {
   image_url?: string | null;
   expires_at?: string | null;
   locked_until?: string | null;
+  is_test_listing?: boolean | null;
+  booking_request_id?: string | null;
+  sold_booking_request_id?: string | null;
+  booking_status?: string | null;
+  source_rental_status?: string | null;
   resorts?: { name: string | null; slug?: string | null; calculator_code?: string | null } | null;
 };
 
@@ -43,6 +49,9 @@ export type OwnerReadyStayListItem = {
   displayStatusLabel: string;
   displayStatusDescription: string;
   displayStatusTone: "live" | "review" | "booked" | "removed" | "neutral";
+  isHistoricalEstimate: boolean;
+  isTestListing: boolean;
+  bookingStatusNeedsReview: boolean;
   proofLabel: string;
   updatedAtLabel: string;
   group: Exclude<OwnerReadyStayFilter, "all">;
@@ -86,7 +95,7 @@ export type OwnerNotificationListItem = {
 
 function formatDate(value: string | null | undefined) {
   if (!value) return "Unavailable";
-  const date = new Date(value);
+  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T12:00:00` : value);
   if (Number.isNaN(date.getTime())) return "Unavailable";
   return date.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
@@ -112,7 +121,8 @@ function formatPoints(value: number | null | undefined) {
   return `${value.toLocaleString("en-US")} pts`;
 }
 
-function readyStayGroup(status: string | null, verificationStatus: string | null | undefined): OwnerReadyStayListItem["group"] {
+function readyStayGroup(status: string | null, verificationStatus: string | null | undefined, isExpired: boolean): OwnerReadyStayListItem["group"] {
+  if (isExpired) return "inactive";
   if (status === "sold") return "completed";
   if (status === "expired" || status === "removed") return "inactive";
   if (verificationStatus === "rejected" || verificationStatus === "proof_uploaded" || status === "draft" || status === "paused") {
@@ -124,12 +134,31 @@ function readyStayGroup(status: string | null, verificationStatus: string | null
 function getOwnerReadyStayDisplayStatus(
   status: string | null,
   verificationStatus: string | null | undefined,
+  isExpired: boolean,
+  isTestListing: boolean,
+  bookingStatusNeedsReview: boolean,
 ): Pick<OwnerReadyStayListItem, "displayStatusLabel" | "displayStatusDescription" | "displayStatusTone"> {
   if (status === "sold") {
     return {
       displayStatusLabel: "BOOKED",
       displayStatusDescription: "Guest transfer required, if applicable.",
       displayStatusTone: "booked",
+    };
+  }
+
+  if (bookingStatusNeedsReview) {
+    return {
+      displayStatusLabel: "Expired listing — booking status needs review",
+      displayStatusDescription: "The linked rental is marked booked, but this Ready Stay has no recorded sale reference. Review the rental booking and payout records.",
+      displayStatusTone: "review",
+    };
+  }
+
+  if (isExpired) {
+    return {
+      displayStatusLabel: isTestListing ? "Test listing · Expired — not booked" : "Expired — not booked",
+      displayStatusDescription: "The Ready Stay booking window has passed. Historical estimate only — not earned through this listing.",
+      displayStatusTone: "removed",
     };
   }
 
@@ -164,7 +193,7 @@ function getOwnerReadyStayDisplayStatus(
   };
 }
 
-export function buildOwnerReadyStayListItems(rows: OwnerReadyStayListInput[]): OwnerReadyStayListItem[] {
+export function buildOwnerReadyStayListItems(rows: OwnerReadyStayListInput[], now: Date | number = Date.now()): OwnerReadyStayListItem[] {
   return rows.map((row) => {
     const points = Number(row.points ?? 0);
     const rate = Number(row.owner_payout_rate_cents ?? row.owner_price_per_point_cents ?? 0);
@@ -174,7 +203,14 @@ export function buildOwnerReadyStayListItems(rows: OwnerReadyStayListInput[]): O
       resortCode: row.resorts?.calculator_code ?? null,
       imageIndex: 1,
     });
-    const displayStatus = getOwnerReadyStayDisplayStatus(row.status, row.verification_status ?? null);
+    const effective = resolveReadyStayEffectiveStatus(row, now);
+    const displayStatus = getOwnerReadyStayDisplayStatus(
+      effective.effectiveStatus,
+      row.verification_status ?? null,
+      effective.isExpired,
+      effective.isTestListing,
+      effective.bookingStatusNeedsReview,
+    );
 
     return {
       id: row.id,
@@ -184,13 +220,16 @@ export function buildOwnerReadyStayListItems(rows: OwnerReadyStayListInput[]): O
       pointsLabel: formatPoints(row.points),
       ownerRateLabel: formatCurrencyFromCents(rate),
       estimatedOwnerPayoutLabel: points > 0 && rate > 0 ? formatCurrencyFromCents(points * rate) : "Unavailable",
-      statusLabel: getOwnerReadyStayStatusLabel(row.status, row.verification_status ?? null),
+      statusLabel: effective.isExpired ? "Expired — not booked" : getOwnerReadyStayStatusLabel(effective.effectiveStatus, row.verification_status ?? null),
       ...displayStatus,
+      isHistoricalEstimate: effective.isExpired && !effective.isBooked,
+      isTestListing: effective.isTestListing,
+      bookingStatusNeedsReview: effective.bookingStatusNeedsReview,
       proofLabel: row.reservation_proof_uploaded_at ? "Received" : "Missing",
       updatedAtLabel: formatDate(row.updated_at),
-      group: readyStayGroup(row.status, row.verification_status),
+      group: readyStayGroup(effective.effectiveStatus, row.verification_status, effective.isExpired),
       detailHref: `/owner/ready-stays/${row.id}`,
-      publicHref: isPublicReadyStayRow(row) ? `/ready-stays/${row.id}` : null,
+      publicHref: isPublicReadyStayRow(row, now instanceof Date ? now.getTime() : now) ? `/ready-stays/${row.id}` : null,
       imageUrl: image.url,
       imageAlt: `${resortLabel} resort`,
     };

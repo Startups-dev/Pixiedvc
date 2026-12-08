@@ -48,6 +48,8 @@ type ReadyStayRow = {
   cta_label: string | null;
   href: string | null;
   expires_at: string | null;
+  is_test_listing?: boolean | null;
+  source_rental_status?: string | null;
   owner_id: string;
   rental_id: string;
   resort_id: string;
@@ -136,7 +138,7 @@ export default async function AdminReadyStaysPage({ searchParams }: { searchPara
     adminClient
       .from("ready_stays")
       .select(
-        "id, slug, title, short_description, status, verification_status, verification_submitted_at, verification_approved_at, verification_rejected_at, verification_review_notes, reservation_proof_path, reservation_proof_name, reservation_proof_uploaded_at, featured, priority, sort_override, placement_home, placement_resort, placement_search, check_in, check_out, points, sleeps, image_url, badge, cta_label, href, expires_at, owner_id, rental_id, resort_id, room_type, season_type, owner_price_per_point_cents, guest_price_per_point_cents, founding_bonus_per_point_cents, original_guest_price_per_point_cents, price_reduced_at, created_at, updated_at, calculator_view_code, owner:profiles!ready_stays_owner_id_fkey(display_name), resorts(name, slug, calculator_code)",
+        "id, slug, title, short_description, status, verification_status, verification_submitted_at, verification_approved_at, verification_rejected_at, verification_review_notes, reservation_proof_path, reservation_proof_name, reservation_proof_uploaded_at, featured, priority, sort_override, placement_home, placement_resort, placement_search, check_in, check_out, points, sleeps, image_url, badge, cta_label, href, expires_at, is_test_listing, sold_booking_request_id, booking_request_id, owner_id, rental_id, resort_id, room_type, season_type, owner_price_per_point_cents, guest_price_per_point_cents, founding_bonus_per_point_cents, original_guest_price_per_point_cents, price_reduced_at, created_at, updated_at, calculator_view_code, owner:profiles!ready_stays_owner_id_fkey(display_name), resorts(name, slug, calculator_code)",
       )
       .order("created_at", { ascending: false })
       .limit(300),
@@ -170,7 +172,7 @@ export default async function AdminReadyStaysPage({ searchParams }: { searchPara
   const rentalIds = Array.from(new Set(readyStayRows.map((row) => row.rental_id).filter(Boolean)));
   const { data: lockedPayouts } = rentalIds.length
     ? await adminClient.from("rentals")
-        .select("id, owner_base_rate_per_point_cents, owner_founding_bonus_per_point_cents, owner_rate_per_point_cents, owner_total_cents, rental_amount_cents")
+        .select("id, status, owner_base_rate_per_point_cents, owner_founding_bonus_per_point_cents, owner_rate_per_point_cents, owner_total_cents, rental_amount_cents")
         .in("id", rentalIds)
     : { data: [] };
   const payoutByRentalId = new Map((lockedPayouts ?? []).map((rental) => [rental.id, rental]));
@@ -217,6 +219,7 @@ export default async function AdminReadyStaysPage({ searchParams }: { searchPara
       locked_owner_founding_bonus_per_point_cents: payoutByRentalId.get(row.rental_id)?.owner_founding_bonus_per_point_cents ?? null,
       locked_owner_total_rate_per_point_cents: payoutByRentalId.get(row.rental_id)?.owner_rate_per_point_cents ?? null,
       locked_owner_total_cents: payoutByRentalId.get(row.rental_id)?.owner_total_cents ?? payoutByRentalId.get(row.rental_id)?.rental_amount_cents ?? null,
+      source_rental_status: payoutByRentalId.get(row.rental_id)?.status ?? null,
       status:
         row.status === "active" && row.verification_status === "proof_uploaded"
           ? ("draft" as ReadyStayRow["status"])

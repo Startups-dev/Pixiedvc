@@ -8,6 +8,7 @@ import {
 } from "@/lib/ready-stays/showcase-mock";
 import { READY_STAYS_SHOWCASE_FLAGS } from "@/lib/ready-stays/showcase-config";
 import { getReadyStayGuestTotalCents } from "@/lib/ready-stays/test-pricing";
+import { isPublicReadyStayRow } from "@/lib/ready-stays/visibility";
 
 type ReadyStayShowcaseRow = {
   id: string;
@@ -34,6 +35,7 @@ type ReadyStayShowcaseRow = {
   locked_until: string | null;
   verification_status: string | null;
   is_test_listing?: boolean | null;
+  is_visible_publicly?: boolean | null;
   test_guest_total_cents?: number | null;
   owner?: {
     owners?: Array<{ lifecycle_status?: string | null }> | { lifecycle_status?: string | null } | null;
@@ -136,35 +138,6 @@ function sortShowcaseRows(rows: ReadyStayShowcaseRow[]) {
   });
 }
 
-function isRowPubliclyAvailable(
-  row: Pick<ReadyStayShowcaseRow, "check_out" | "expires_at" | "locked_until" | "verification_status">,
-) {
-  const today = new Date().toISOString().slice(0, 10);
-  const now = Date.now();
-
-  if (row.check_out < today) return false;
-
-  if (row.expires_at) {
-    const expiresAt = new Date(row.expires_at);
-    if (!Number.isNaN(expiresAt.getTime()) && expiresAt.getTime() <= now) {
-      return false;
-    }
-  }
-
-  if (row.locked_until) {
-    const lockedUntil = new Date(row.locked_until);
-    if (!Number.isNaN(lockedUntil.getTime()) && lockedUntil.getTime() >= now) {
-      return false;
-    }
-  }
-
-  if (row.verification_status === "proof_uploaded" || row.verification_status === "rejected") {
-    return false;
-  }
-
-  return true;
-}
-
 function sortHomepageFallbackRows(rows: ReadyStayShowcaseRow[]) {
   return [...rows].sort((a, b) => {
     const checkInDelta = a.check_in.localeCompare(b.check_in);
@@ -180,8 +153,8 @@ async function fetchPublicShowcaseRows(placementColumn?: "placement_home" | "pla
   const supabase = await createSupabaseServerClient();
 
   const selectClause = resortSlug
-    ? "id, status, slug, title, short_description, created_at, check_in, check_out, points, guest_price_per_point_cents, original_guest_price_per_point_cents, price_reduced_at, image_url, badge, cta_label, href, featured, priority, sort_override, sleeps, expires_at, locked_until, verification_status, is_test_listing, test_guest_total_cents, owner:profiles!ready_stays_owner_id_fkey(owners!owners_user_id_fkey(lifecycle_status)), resorts!inner(name, slug)"
-    : "id, status, slug, title, short_description, created_at, check_in, check_out, points, guest_price_per_point_cents, original_guest_price_per_point_cents, price_reduced_at, image_url, badge, cta_label, href, featured, priority, sort_override, sleeps, expires_at, locked_until, verification_status, is_test_listing, test_guest_total_cents, owner:profiles!ready_stays_owner_id_fkey(owners!owners_user_id_fkey(lifecycle_status)), resorts(name, slug)";
+    ? "id, status, slug, title, short_description, created_at, check_in, check_out, points, guest_price_per_point_cents, original_guest_price_per_point_cents, price_reduced_at, image_url, badge, cta_label, href, featured, priority, sort_override, sleeps, expires_at, locked_until, verification_status, is_test_listing, is_visible_publicly, test_guest_total_cents, owner:profiles!ready_stays_owner_id_fkey(owners!owners_user_id_fkey(lifecycle_status)), resorts!inner(name, slug)"
+    : "id, status, slug, title, short_description, created_at, check_in, check_out, points, guest_price_per_point_cents, original_guest_price_per_point_cents, price_reduced_at, image_url, badge, cta_label, href, featured, priority, sort_override, sleeps, expires_at, locked_until, verification_status, is_test_listing, is_visible_publicly, test_guest_total_cents, owner:profiles!ready_stays_owner_id_fkey(owners!owners_user_id_fkey(lifecycle_status)), resorts(name, slug)";
 
   let query = supabase
     .from("ready_stays")
@@ -204,7 +177,9 @@ async function fetchPublicShowcaseRows(placementColumn?: "placement_home" | "pla
     return null;
   }
 
-  return ((data ?? []) as ReadyStayShowcaseRow[]).filter((row) => isRowPubliclyAvailable(row));
+  const nowMs = Date.now();
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  return ((data ?? []) as ReadyStayShowcaseRow[]).filter((row) => isPublicReadyStayRow(row, nowMs, today));
 }
 
 function mapAndLimit(rows: ReadyStayShowcaseRow[], limit: number) {

@@ -10,6 +10,7 @@ import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { requireOwnerAccess } from "@/lib/owner/requireOwnerAccess";
 import { buildOwnerReadyStayListItems } from "@/lib/owner/secondary-subpages";
 import { getActiveFoundingOwnerBonusCents } from "@/lib/founding-owner-bonus";
+import { resolveReadyStayEffectiveStatus } from "@/lib/ready-stays/effective-status";
 
 const hannaIconPaths = {
   readyStayActive: "/images/hanna-icons/ready-stay-active.png",
@@ -61,22 +62,34 @@ export default async function ReadyStaysPage({
   const { data: readyStays } = await adminClient
     .from("ready_stays")
     .select(
-      "id, rental_id, status, verification_status, verification_submitted_at, sold_booking_request_id, booking_request_id, check_in, check_out, room_type, points, owner_price_per_point_cents, founding_bonus_per_point_cents, created_at, updated_at, reservation_proof_uploaded_at, is_visible_publicly, slug, title, image_url, expires_at, locked_until, resorts(name, slug, calculator_code)",
+      "id, rental_id, status, verification_status, verification_submitted_at, sold_booking_request_id, booking_request_id, check_in, check_out, room_type, points, owner_price_per_point_cents, founding_bonus_per_point_cents, created_at, updated_at, reservation_proof_uploaded_at, is_visible_publicly, is_test_listing, slug, title, image_url, expires_at, locked_until, resorts(name, slug, calculator_code)",
     )
     .in("owner_id", ownerIds)
     .order("created_at", { ascending: false });
 
-  const soldRentalIds = (readyStays ?? []).filter((stay) => stay.status === "sold" && stay.rental_id)
-    .map((stay) => stay.rental_id as string);
-  const { data: soldRentals } = soldRentalIds.length
-    ? await adminClient.from("rentals").select("id, owner_rate_per_point_cents").in("id", soldRentalIds)
+  const bookingIds = Array.from(new Set((readyStays ?? []).map((stay) => stay.sold_booking_request_id ?? stay.booking_request_id).filter((id): id is string => Boolean(id))));
+  const { data: linkedBookings } = bookingIds.length
+    ? await adminClient.from("booking_requests").select("id, status, owner_transfer_confirmed_at").in("id", bookingIds)
     : { data: [] };
-  const soldRateByRentalId = new Map((soldRentals ?? []).map((rental) => [rental.id, rental.owner_rate_per_point_cents]));
-
+  const linkedBookingById = new Map((linkedBookings ?? []).map((booking) => [booking.id, booking]));
+  const rentalIds = Array.from(new Set((readyStays ?? []).map((stay) => stay.rental_id).filter((id): id is string => Boolean(id))));
+  const { data: sourceRentals } = rentalIds.length
+    ? await adminClient.from("rentals").select("id, status, owner_rate_per_point_cents").in("id", rentalIds)
+    : { data: [] };
+  const sourceRentalById = new Map((sourceRentals ?? []).map((rental) => [rental.id, rental]));
+  const now = new Date();
+  const soldRentalIds = (readyStays ?? []).filter((stay) => {
+    const bookingStatus = linkedBookingById.get(stay.sold_booking_request_id ?? stay.booking_request_id ?? "")?.status ?? null;
+    const sourceRentalStatus = sourceRentalById.get(stay.rental_id ?? "")?.status ?? null;
+    return resolveReadyStayEffectiveStatus({ ...stay, booking_status: bookingStatus, source_rental_status: sourceRentalStatus }, now).isBooked && stay.rental_id;
+  }).map((stay) => stay.rental_id as string);
+  const soldRateByRentalId = new Map(soldRentalIds.map((rentalId) => [rentalId, sourceRentalById.get(rentalId)?.owner_rate_per_point_cents ?? null]));
   const normalizedReadyStays = (readyStays ?? []).map((stay) => ({
     ...stay,
+    booking_status: linkedBookingById.get(stay.sold_booking_request_id ?? stay.booking_request_id ?? "")?.status ?? null,
+    source_rental_status: sourceRentalById.get(stay.rental_id ?? "")?.status ?? null,
     resorts: Array.isArray(stay.resorts) ? (stay.resorts[0] ?? null) : stay.resorts,
-    owner_payout_rate_cents: stay.status === "sold"
+    owner_payout_rate_cents: resolveReadyStayEffectiveStatus({ ...stay, booking_status: linkedBookingById.get(stay.sold_booking_request_id ?? stay.booking_request_id ?? "")?.status ?? null }, now).isBooked
       ? (soldRateByRentalId.get(stay.rental_id ?? "") ?? stay.owner_price_per_point_cents)
       : Number(stay.owner_price_per_point_cents ?? 0) + (
           stay.founding_bonus_per_point_cents ?? getActiveFoundingOwnerBonusCents(
@@ -85,38 +98,21 @@ export default async function ReadyStaysPage({
           )
         ),
     status:
-      stay.status === "active" && stay.verification_status === "proof_uploaded"
+      resolveReadyStayEffectiveStatus({ ...stay, booking_status: linkedBookingById.get(stay.sold_booking_request_id ?? stay.booking_request_id ?? "")?.status ?? null }, now).isBooked
+        ? ("sold" as typeof stay.status)
+        : stay.status === "active" && stay.verification_status === "proof_uploaded"
         ? ("draft" as typeof stay.status)
         : stay.status,
   }));
 
   const soldListings = normalizedReadyStays.filter((stay) => stay.status === "sold");
 
-  const soldBookingIds = Array.from(
-    new Set(
-      normalizedReadyStays
-        .map((stay) => stay.sold_booking_request_id ?? stay.booking_request_id ?? null)
-        .filter((value): value is string => typeof value === "string" && value.length > 0),
-    ),
-  );
-
-  const { data: soldBookingRequests } = soldBookingIds.length
-    ? await adminClient
-        .from("booking_requests")
-        .select("id, status, owner_transfer_confirmed_at")
-        .in("id", soldBookingIds)
-    : { data: [] };
-
-  const soldBookingById = new Map(
-    (soldBookingRequests ?? []).map((booking) => [booking.id, booking]),
-  );
-
   const pendingTransfers = normalizedReadyStays
     .map((stay) => {
       const linkedBookingId = stay.sold_booking_request_id ?? stay.booking_request_id ?? null;
       const booking =
-        linkedBookingId && soldBookingById.has(linkedBookingId)
-          ? soldBookingById.get(linkedBookingId)
+        linkedBookingId && linkedBookingById.has(linkedBookingId)
+          ? linkedBookingById.get(linkedBookingId)
           : null;
       if (
         !booking ||
@@ -141,30 +137,37 @@ export default async function ReadyStaysPage({
   }));
   const pendingTransferStayIds = new Set(pendingTransfers.map((stay) => stay.id));
 
+  const effectiveStatus = (stay: (typeof normalizedReadyStays)[number]) => resolveReadyStayEffectiveStatus(stay, now);
+  const expiredListings = normalizedReadyStays.filter((stay) => effectiveStatus(stay).isExpired && !effectiveStatus(stay).isBooked && stay.status !== "removed");
   const activeListings = normalizedReadyStays.filter(
     (stay) =>
       stay.status === "active" &&
+      effectiveStatus(stay).effectiveStatus === "active" &&
       stay.verification_status !== "proof_uploaded" &&
+      !effectiveStatus(stay).isExpired &&
+      !effectiveStatus(stay).isBooked &&
       !pendingTransferStayIds.has(stay.id),
   );
   const reviewListings = normalizedReadyStays.filter(
     (stay) =>
+      !effectiveStatus(stay).isExpired &&
       (["draft", "paused"].includes(stay.status ?? "") || stay.verification_status === "proof_uploaded") &&
       !pendingTransferStayIds.has(stay.id),
   );
   const dashboardListings = normalizedReadyStays.filter(
-    (stay) => !["sold", "expired", "removed"].includes(stay.status ?? "") && !pendingTransferStayIds.has(stay.id),
+    (stay) => !["sold", "expired", "removed"].includes(stay.status ?? "") && effectiveStatus(stay).effectiveStatus !== "sold" && !effectiveStatus(stay).isExpired && !pendingTransferStayIds.has(stay.id),
   );
   const activeCount = activeListings.length;
   const pendingReviewCount = reviewListings.length;
   const estimatedPayoutCents = dashboardListings.reduce((total, stay) => {
     return total + Number(stay.owner_payout_rate_cents ?? 0) * Number(stay.points ?? 0);
   }, 0);
-  const dashboardItems = buildOwnerReadyStayListItems(dashboardListings);
-  const soldItems = buildOwnerReadyStayListItems(soldListings);
+  const dashboardItems = buildOwnerReadyStayListItems(dashboardListings, now);
+  const soldItems = buildOwnerReadyStayListItems(soldListings, now);
+  const expiredItems = buildOwnerReadyStayListItems(expiredListings, now);
 
   return (
-    <div className="space-y-12 bg-white px-6 py-10 sm:px-8 lg:px-12">
+    <div className="min-w-0 max-w-full space-y-12 bg-white px-6 py-10 sm:px-8 lg:px-12">
       {resolvedSearchParams?.notice === "select" ? (
         <Card className="rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
           Choose a reservation to list.
@@ -191,6 +194,7 @@ export default async function ReadyStaysPage({
         activeCount={activeCount}
         pendingReviewCount={pendingReviewCount}
         potentialPayoutLabel={estimatedPayoutCents > 0 ? formatCurrencyFromCents(estimatedPayoutCents) : "Unavailable"}
+        pastItems={expiredItems}
       />
 
       <section id="post-ready-stay" className="grid gap-8 border-b border-[#E1D7C7] pb-10 lg:grid-cols-2 lg:gap-0">

@@ -24,6 +24,8 @@ function readyStay(overrides: Partial<OwnerReadyStayListItem> = {}): OwnerReadyS
     group: overrides.group ?? "active",
     detailHref: overrides.detailHref ?? "/owner/ready-stays/stay-1",
     publicHref: overrides.publicHref === undefined ? "/ready-stays/stay-1" : overrides.publicHref,
+    isHistoricalEstimate: overrides.isHistoricalEstimate ?? false,
+    isTestListing: overrides.isTestListing ?? false,
     imageUrl:
       overrides.imageUrl ??
       "https://hannadvc.test/storage/v1/object/public/resorts/bay-lake-tower/BTC1.png",
@@ -90,6 +92,15 @@ describe("OwnerReadyStayInventory", () => {
     expect(screen.getByText("Not public yet")).toBeInTheDocument();
     expect(screen.getByText("Pending review")).toBeInTheDocument();
     expect(screen.getByText("1")).toBeInTheDocument();
+  });
+
+  it("keeps expired stays in Past / Expired with a not-earned estimate and details link", () => {
+    render(<OwnerReadyStayInventory items={[]} pastItems={[readyStay({ id: "expired", estimatedOwnerPayoutLabel: "$736", displayStatusLabel: "Expired — not booked", isHistoricalEstimate: true, publicHref: null })]} activeCount={0} pendingReviewCount={0} potentialPayoutLabel="Unavailable" />);
+    expect(screen.getByRole("heading", { name: "Past / Expired" })).toBeInTheDocument();
+    expect(screen.getByText("Historical estimate · not earned", { exact: false })).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "View details" })).toHaveLength(2);
+    expect(screen.getAllByRole("link", { name: "View details" })[0]).toHaveAttribute("href", "/owner/ready-stays/stay-1");
+    expect(screen.queryByText("Not public yet")).not.toBeInTheDocument();
   });
 
   it("renders the zero-listing empty state with the listing CTA", () => {

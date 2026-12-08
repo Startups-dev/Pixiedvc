@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { isUserAdmin } from "@/lib/admin";
 import { isOwnerLifecycleActive } from "@/lib/owner/lifecycle";
+import { hasReadyStayExpiredBookingWindow } from "@/lib/ready-stays/effective-status";
 import { READY_STAYS_SHOWCASE_FLAGS } from "@/lib/ready-stays/showcase-config";
 import { buildReadyStayShowcaseDefaults } from "@/lib/ready-stays/owner-submission";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
@@ -62,13 +63,17 @@ export async function POST(
   const { data: row, error } = await guard.adminClient
     .from("ready_stays")
     .select(
-      "id, status, verification_status, reservation_proof_path, check_in, room_type, slug, title, short_description, image_url, sleeps, badge, cta_label, href, resort_id, owner:profiles!ready_stays_owner_id_fkey(owners!owners_user_id_fkey(lifecycle_status)), resorts(name, slug, calculator_code)",
+      "id, status, verification_status, reservation_proof_path, check_in, check_out, expires_at, room_type, slug, title, short_description, image_url, sleeps, badge, cta_label, href, resort_id, owner:profiles!ready_stays_owner_id_fkey(owners!owners_user_id_fkey(lifecycle_status)), resorts(name, slug, calculator_code)",
     )
     .eq("id", readyStayId)
     .maybeSingle();
 
   if (error || !row) {
     return NextResponse.json({ error: "Ready Stay not found." }, { status: 404 });
+  }
+
+  if (hasReadyStayExpiredBookingWindow({ check_out: row.check_out, expires_at: row.expires_at })) {
+    return NextResponse.json({ error: "This Ready Stay has expired and cannot be approved or published." }, { status: 409 });
   }
 
   if (!row.reservation_proof_path) {

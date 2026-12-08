@@ -10,6 +10,7 @@ type OwnerReadyStayInventoryProps = {
   activeCount: number;
   pendingReviewCount: number;
   potentialPayoutLabel: string;
+  pastItems?: OwnerReadyStayListItem[];
 };
 
 function statusClassName(tone: OwnerReadyStayListItem["displayStatusTone"]) {
@@ -45,6 +46,14 @@ function HannaMetricIcon({ src }: { src: string }) {
       <img src={src} alt="" className="h-full w-full object-contain" aria-hidden="true" />
     </span>
   );
+}
+
+function pastEstimateLabel(stay: OwnerReadyStayListItem) {
+  return stay.bookingStatusNeedsReview ? "Ready Stay listing estimate · review needed" : "Historical estimate · not earned";
+}
+
+function pastEstimateValue(stay: OwnerReadyStayListItem) {
+  return `${stay.estimatedOwnerPayoutLabel} · ${stay.bookingStatusNeedsReview ? "estimate only" : "not earned"}`;
 }
 
 function OwnerReadyStayCard({ stay }: { stay: OwnerReadyStayListItem }) {
@@ -130,11 +139,12 @@ export default function OwnerReadyStayInventory({
   activeCount,
   pendingReviewCount,
   potentialPayoutLabel,
+  pastItems = [],
 }: OwnerReadyStayInventoryProps) {
   const emptyStateImage = resolveResortImage({ resortCode: "SSR", imageIndex: 1 });
 
   return (
-    <section id="active" className="space-y-9">
+    <section id="active" className="w-full min-w-0 max-w-full space-y-9">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="font-serif text-5xl font-semibold tracking-tight text-[#10224A] sm:text-6xl">
@@ -203,6 +213,38 @@ export default function OwnerReadyStayInventory({
           ))}
         </div>
       )}
+      {pastItems.length ? (
+        <section id="past-expired" aria-labelledby="past-expired-heading" className="space-y-4 border-t border-[#E1D7C7] pt-7">
+          <h2 id="past-expired-heading" className="font-serif text-2xl font-semibold text-[#10224A]">Past / Expired</h2>
+          <p className="max-w-prose text-sm text-[#51607A]">Expired listing estimates are separate from rental payout records. A linked rental marked booked is flagged for review instead of being treated as unearned.</p>
+          <div className="space-y-3 sm:hidden">
+            {pastItems.map((stay) => <article key={stay.id} className="rounded-md border border-[#D9CDB8] bg-white p-4">
+              <div className="flex min-w-0 flex-col items-start gap-2 sm:flex-row sm:items-start sm:justify-between"><div className="min-w-0"><h3 className="font-semibold text-[#10224A]">{stay.resortLabel}</h3><p className="mt-1 text-sm text-[#51607A]">{stay.dateLabel}</p></div><span className="inline-flex w-fit max-w-full whitespace-normal break-words rounded-full bg-slate-100 px-2 py-1 text-left text-xs font-semibold leading-tight text-slate-700">{stay.displayStatusLabel}</span></div>
+              <dl className="mt-4 grid grid-cols-1 gap-3 text-sm">
+                <div><dt className="text-xs uppercase tracking-wide text-[#6F7B93]">Points</dt><dd className="mt-1 font-semibold text-[#10224A]">{stay.pointsLabel}</dd></div>
+                <div><dt className="text-xs uppercase tracking-wide text-[#6F7B93]">{pastEstimateLabel(stay)}</dt><dd className="mt-1 font-semibold text-[#51607A]">{pastEstimateValue(stay)}</dd></div>
+              </dl>
+              <Link className="mt-4 inline-flex min-h-11 items-center font-semibold text-[#10224A] underline underline-offset-4" href={stay.detailHref}>View details</Link>
+            </article>)}
+          </div>
+          <div className="hidden overflow-x-auto rounded-md border border-[#D9CDB8] sm:block">
+            <table className="w-full min-w-[680px] divide-y divide-[#E1D7C7] text-sm">
+              <thead className="bg-[#FBF8F1] text-left text-[11px] uppercase tracking-[0.16em] text-[#6F7B93]">
+                <tr><th className="px-4 py-3">Resort / stay</th><th className="px-4 py-3">Points</th><th className="px-4 py-3">Ready Stay listing estimate</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Details</th></tr>
+              </thead>
+              <tbody className="divide-y divide-[#EFE8DC] bg-white">
+                {pastItems.map((stay) => <tr key={stay.id}>
+                  <td className="px-4 py-3"><span className="font-semibold text-[#10224A]">{stay.resortLabel}</span><span className="block text-[#51607A]">{stay.dateLabel}</span></td>
+                  <td className="px-4 py-3 text-[#51607A]">{stay.pointsLabel}</td>
+                  <td className="px-4 py-3 font-semibold text-[#51607A]">{pastEstimateValue(stay)}</td>
+                  <td className="px-4 py-3 text-[#51607A]">{stay.displayStatusLabel}</td>
+                  <td className="px-4 py-3"><Link className="font-semibold text-[#10224A] underline underline-offset-4" href={stay.detailHref}>View details</Link></td>
+                </tr>)}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
     </section>
   );
 }

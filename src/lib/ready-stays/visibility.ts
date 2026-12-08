@@ -1,3 +1,5 @@
+import { getReadyStayUtcToday, hasReadyStayPassedBookingCutoff } from "@/lib/ready-stays/effective-status";
+
 export type ReadyStayVisibilityRow = {
   status?: string | null;
   is_test_listing?: boolean | null;
@@ -22,7 +24,7 @@ function getReadyStayOwnerLifecycleStatus(row: ReadyStayVisibilityRow) {
   return nestedOwners?.lifecycle_status ?? 'active';
 }
 
-export function isPublicReadyStayRow(row: ReadyStayVisibilityRow, nowMs = Date.now(), today = new Date().toISOString().slice(0, 10)) {
+export function isPublicReadyStayRow(row: ReadyStayVisibilityRow, nowMs = Date.now(), today = getReadyStayUtcToday(nowMs)) {
   const status = row.status ?? null;
   const isPublicStatus =
     status === 'active' ||
@@ -32,7 +34,7 @@ export function isPublicReadyStayRow(row: ReadyStayVisibilityRow, nowMs = Date.n
   if (!String(row.slug ?? '').trim()) return false;
   if (!String(row.title ?? '').trim()) return false;
   if (!String(row.image_url ?? '').trim()) return false;
-  if (!row.check_out || row.check_out < today) return false;
+  if (!row.check_out || hasReadyStayPassedBookingCutoff(row.check_out, today)) return false;
 
   if (row.expires_at) {
     const expiresAt = new Date(row.expires_at);
@@ -64,11 +66,11 @@ export function isPublicReadyStayRow(row: ReadyStayVisibilityRow, nowMs = Date.n
   return true;
 }
 
-export function isAdminOrPublicReadyStayRow(row: ReadyStayVisibilityRow, isAdmin: boolean, nowMs = Date.now(), today = new Date().toISOString().slice(0, 10)) {
+export function isAdminOrPublicReadyStayRow(row: ReadyStayVisibilityRow, isAdmin: boolean, nowMs = Date.now(), today = getReadyStayUtcToday(nowMs)) {
   if (isAdmin) {
     const status = row.status ?? null;
     if (status !== 'active' && status !== 'test') return false;
-    if (!row.check_out || row.check_out < today) return false;
+    if (!row.check_out || hasReadyStayPassedBookingCutoff(row.check_out, today)) return false;
     if (row.expires_at) {
       const expiresAt = new Date(row.expires_at);
       if (!Number.isNaN(expiresAt.getTime()) && expiresAt.getTime() <= nowMs) {

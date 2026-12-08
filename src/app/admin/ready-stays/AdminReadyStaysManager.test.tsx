@@ -109,6 +109,19 @@ describe("compact admin Ready Stay review",()=>{
   fireEvent.click(screen.getByRole("button",{name:"Create Ready Stay"}));
   expect(screen.getByPlaceholderText("owner_id")).toBeInTheDocument();expect(screen.getByLabelText("Featured")).toBeInTheDocument();
  });
+ it("shows an expired admin status without live pricing or approval actions",()=>{
+  mount({status:"active",verification_status:"approved",check_out:"2020-01-20",is_test_listing:true});
+  expect(screen.getByText("test listing · expired — not booked")).toBeInTheDocument();
+  expect(screen.getByText("This listing expired and cannot be approved or republished.")).toBeInTheDocument();
+  expect(screen.queryByRole("spinbutton",{name:"Adjust owner base payout per point"})).not.toBeInTheDocument();
+  expect(screen.queryByText("Listing accepted.")).not.toBeInTheDocument();
+ });
+ it("flags an expired listing whose source rental is booked for review",()=>{
+  mount({status:"active",verification_status:"approved",check_out:"2020-01-20",source_rental_status:"booked"});
+  expect(screen.getByText("Expired listing — booking status needs review")).toBeInTheDocument();
+  expect(screen.getByText("This listing expired, but its linked rental is marked booked. Review the rental booking and payout records.")).toBeInTheDocument();
+  expect(screen.queryByRole("spinbutton",{name:"Adjust owner base payout per point"})).not.toBeInTheDocument();
+ });
  it("marks only the selected deep-link reservation read",async()=>{
   readState.rows=[{id:"selected-alert",ready_stay_id:row().id,read_at:null},{id:"unrelated-alert",ready_stay_id:"33333333-3333-4333-8333-333333333333",read_at:null}];
   mocks.fetch.mockImplementation((url,options)=>readAlert(new Request(`http://localhost${url}`,options)));

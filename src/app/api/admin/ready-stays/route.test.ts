@@ -229,4 +229,14 @@ describe("PATCH /api/admin/ready-stays pricing", () => {
     expect(response.status).toBe(400);
     expect(updateReadyStay).not.toHaveBeenCalled();
   });
+
+  test("blocks a direct admin status update that republishes a past stay", async () => {
+    currentReadyStay = { ...currentReadyStay, check_out: "2020-01-20" };
+    const response = await PATCH(new Request("http://localhost", {
+      method: "PATCH", body: JSON.stringify({ id: "ready-1", status: "active" }),
+    }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "Expired Ready Stays cannot be published or republished." });
+    expect(updateReadyStay).not.toHaveBeenCalled();
+  });
 });

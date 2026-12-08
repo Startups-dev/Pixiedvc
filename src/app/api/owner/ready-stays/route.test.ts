@@ -10,6 +10,8 @@ let supabaseMock: {
   auth: { getUser: ReturnType<typeof vi.fn> };
   from: ReturnType<typeof vi.fn>;
 };
+let rentalCheckOutDate = "2027-07-14";
+let defaultRentalRow: Record<string, unknown>;
 
 vi.mock("next/headers", () => ({
   cookies: vi.fn(async () => ({ get: vi.fn(), set: vi.fn() })),
@@ -38,6 +40,20 @@ vi.mock("@/lib/ready-stays/submission-notifications", () => ({
 
 describe("POST /api/owner/ready-stays", () => {
   beforeEach(() => {
+    rentalCheckOutDate = "2027-07-14";
+    defaultRentalRow = {
+      id: "rental-1",
+      owner_user_id: "owner-1",
+      resort_id: "resort-1",
+      resort_code: "VGF",
+      check_in: "2027-07-10",
+      check_out: rentalCheckOutDate,
+      points_required: 80,
+      room_type: "Studio",
+      calculator_room_code: null,
+      calculator_view_code: null,
+      match_id: null,
+    };
     readyStaysInsertMock.mockReset();
     notificationMock.run.mockReset();
     readyStaysInsertMock.mockReturnValue({
@@ -49,22 +65,7 @@ describe("POST /api/owner/ready-stays", () => {
       })),
     });
 
-    const rentalsMaybeSingle = vi.fn().mockResolvedValue({
-      data: {
-        id: "rental-1",
-        owner_user_id: "owner-1",
-        resort_id: "resort-1",
-        resort_code: "VGF",
-        check_in: "2026-07-10",
-        check_out: "2026-07-14",
-        points_required: 80,
-        room_type: "Studio",
-        calculator_room_code: null,
-        calculator_view_code: null,
-        match_id: null,
-      },
-      error: null,
-    });
+    const rentalsMaybeSingle = vi.fn().mockImplementation(async () => ({ data: defaultRentalRow, error: null }));
 
     const rentalsEq = vi.fn(() => ({ maybeSingle: rentalsMaybeSingle }));
     const rentalsSelect = vi.fn(() => ({ eq: rentalsEq }));
@@ -143,6 +144,17 @@ describe("POST /api/owner/ready-stays", () => {
     };
   });
 
+  test("rejects direct listing requests for reservations past the booking cutoff", async () => {
+    defaultRentalRow.check_out = "2020-07-14";
+    const response = await POST(new NextRequest("http://localhost/api/owner/ready-stays", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ rental_id: "rental-1", owner_price_per_point_cents: 2100 }),
+    }));
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "This reservation has passed the Ready Stay booking cutoff and cannot be listed." });
+    expect(readyStaysInsertMock).not.toHaveBeenCalled();
+  });
+
   test("rejects owner price below global minimum", async () => {
     const request = new NextRequest("http://localhost/api/owner/ready-stays", {
       method: "POST",
@@ -176,8 +188,8 @@ describe("POST /api/owner/ready-stays", () => {
             owner_user_id: "owner-1",
             resort_id: "resort-1",
             resort_code: "VGF",
-            check_in: "2026-07-10",
-            check_out: "2026-07-14",
+            check_in: "2027-07-10",
+            check_out: "2027-07-14",
             points_required: 80,
             room_type: "Studio",
             calculator_room_code: null,
@@ -311,7 +323,7 @@ describe("POST /api/owner/ready-stays", () => {
         resort_id: "resort-1",
         resort_code: "RVA",
         check_in: "2026-09-01",
-        check_out: "2026-09-03",
+        check_out: "2027-09-03",
         points_required: 32,
         room_type: "Deluxe Studio - Preferred View",
         calculator_room_code: "DELUXESTUDIO",
@@ -465,7 +477,7 @@ describe("POST /api/owner/ready-stays", () => {
         resort_id: "resort-1",
         resort_code: "BLT",
         check_in: "2026-09-01",
-        check_out: "2026-09-03",
+        check_out: "2027-09-03",
         points_required: 32,
         room_type: "Deluxe Studio - Lake View",
         calculator_room_code: "STUDIO",

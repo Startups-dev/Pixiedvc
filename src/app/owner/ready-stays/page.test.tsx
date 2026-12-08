@@ -16,6 +16,7 @@ type ReadyStayRow = {
   owner_price_per_point_cents: number | null;
   reservation_proof_uploaded_at: string | null;
   is_visible_publicly: boolean | null;
+  is_test_listing?: boolean | null;
   slug: string | null;
   title: string | null;
   image_url: string | null;
@@ -34,6 +35,7 @@ type BookingRow = {
 
 const readyStayRows: ReadyStayRow[] = [];
 const bookingRows: BookingRow[] = [];
+const sourceRentalRows: Array<{ id: string; status: string; owner_rate_per_point_cents: number | null }> = [];
 
 vi.mock("next/navigation", () => ({
   redirect: vi.fn((href: string) => {
@@ -72,7 +74,7 @@ vi.mock("@/lib/supabase-admin", () => ({
         };
       }
       if (table === "owners") return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: null }) }) }) };
-      if (table === "rentals") return { select: () => ({ in: async () => ({ data: [], error: null }) }) };
+      if (table === "rentals") return { select: () => ({ in: async () => ({ data: sourceRentalRows, error: null }) }) };
       throw new Error(`unexpected table:${table}`);
     },
   })),
@@ -86,6 +88,7 @@ describe("ReadyStaysPage", () => {
   beforeEach(() => {
     readyStayRows.length = 0;
     bookingRows.length = 0;
+    sourceRentalRows.length = 0;
   });
 
   it("keeps pending transfers and completed sales sections in the redesigned page", async () => {
@@ -128,5 +131,28 @@ describe("ReadyStaysPage", () => {
     expect(screen.getByText("Pending transfer rows")).toBeInTheDocument();
     expect(screen.getByText("Completed Sales")).toBeInTheDocument();
     expect(screen.getByText("Bay Lake Tower")).toBeInTheDocument();
+  });
+
+  it("excludes expired unsold rows from live counts and payout while retaining owner history", async () => {
+    readyStayRows.push({
+      id: "stay-expired", rental_id: "source-booked-rental", status: "active", verification_status: "approved", sold_booking_request_id: null, booking_request_id: null,
+      check_in: "2020-09-01", check_out: "2020-09-03", room_type: "Deluxe Studio", points: 32, owner_price_per_point_cents: 2300,
+      reservation_proof_uploaded_at: null, is_visible_publicly: false, is_test_listing: false, slug: null, title: null, image_url: null,
+      expires_at: null, locked_until: null, updated_at: "2020-08-01T00:00:00.000Z", created_at: "2020-08-01T00:00:00.000Z",
+      resorts: { name: "Bay Lake Tower", slug: "bay-lake-tower", calculator_code: "BLT" },
+    });
+    sourceRentalRows.push({ id: "source-booked-rental", status: "booked", owner_rate_per_point_cents: 2300 });
+    const { default: ReadyStaysPage } = await import("./page");
+    render(await ReadyStaysPage({ searchParams: {} }));
+
+    expect(screen.getByRole("heading", { name: "Past / Expired" })).toBeInTheDocument();
+    expect(screen.getAllByText("Expired listing — booking status needs review")).toHaveLength(2);
+    expect(screen.getAllByRole("link", { name: "View details" })).toHaveLength(2);
+    expect(screen.getAllByRole("link", { name: "View details" })[0]).toHaveAttribute("href", "/owner/ready-stays/stay-expired");
+    expect(screen.getByText("Active listings").parentElement).toHaveTextContent("0");
+    expect(screen.getByText("Unavailable")).toBeInTheDocument();
+    expect(screen.getAllByText(/\$736 · estimate only/)).toHaveLength(2);
+    expect(screen.queryByText(/not earned/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Manage listing" })).not.toBeInTheDocument();
   });
 });

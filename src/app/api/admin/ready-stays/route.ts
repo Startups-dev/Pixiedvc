@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { isUserAdmin } from "@/lib/admin";
 import { isOwnerLifecycleActive } from "@/lib/owner/lifecycle";
 import { READY_STAYS_SHOWCASE_FLAGS } from "@/lib/ready-stays/showcase-config";
+import { hasReadyStayExpiredBookingWindow } from "@/lib/ready-stays/effective-status";
 import { FEE_PER_POINT_CENTS } from "@/lib/ready-stays/ownerPricing";
 import { computeCapsForStay } from "@/lib/ready-stays/pricingEngine";
 import { validateReadyStayRates } from "@/lib/ready-stays/price-policy";
@@ -228,6 +229,9 @@ export async function POST(request: Request) {
   if (!guard.ok) return guard.response;
 
   const payload = (await request.json().catch(() => ({}))) as ReadyStayMutationPayload;
+  if ((payload.status === "active" || payload.status === "test") && hasReadyStayExpiredBookingWindow({ check_out: payload.check_out, expires_at: payload.expires_at })) {
+    return NextResponse.json({ error: "Expired Ready Stays cannot be published." }, { status: 409 });
+  }
   if (!payload.owner_id || !payload.rental_id || !payload.resort_id) {
     return NextResponse.json({ error: "owner_id, rental_id, and resort_id are required." }, { status: 400 });
   }
@@ -312,7 +316,7 @@ export async function PATCH(request: Request) {
 
   const { data: currentReadyStay, error: currentReadyStayError } = await guard.adminClient
     .from("ready_stays")
-    .select("id, status, verification_status, owner_id, points, check_in, check_out, owner_price_per_point_cents, guest_price_per_point_cents, founding_bonus_per_point_cents, verification_submitted_at, created_at, resorts(calculator_code)")
+    .select("id, status, verification_status, owner_id, points, check_in, check_out, expires_at, owner_price_per_point_cents, guest_price_per_point_cents, founding_bonus_per_point_cents, verification_submitted_at, created_at, resorts(calculator_code)")
     .eq("id", payload.id)
     .maybeSingle();
 
@@ -322,6 +326,10 @@ export async function PATCH(request: Request) {
 
   if (!currentReadyStay) {
     return NextResponse.json({ error: "Ready Stay not found." }, { status: 404 });
+  }
+
+  if ((payload.status === "active" || payload.status === "test") && hasReadyStayExpiredBookingWindow({ check_out: payload.check_out ?? currentReadyStay.check_out, expires_at: payload.expires_at ?? currentReadyStay.expires_at })) {
+    return NextResponse.json({ error: "Expired Ready Stays cannot be published or republished." }, { status: 409 });
   }
 
   if (
