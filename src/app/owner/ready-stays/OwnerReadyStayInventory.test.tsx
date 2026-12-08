@@ -53,14 +53,33 @@ function stubCurrentShareListing(overrides: Record<string, unknown> = {}) {
     points: 26,
     guestPricePerPointCents: 3000,
     guestTotalCents: 78000,
+    imageUrl: "https://hannadvc.test/storage/v1/object/public/resorts/saratoga-springs-resort/SSR1.png",
+    roomType: "Deluxe Studio - Preferred View",
     href: "/ready-stays/stay-1",
     ...overrides,
   };
+  const cardSizes: Array<[number, number]> = [];
+  const drawnTexts: string[] = [];
+  const drawnTextOperations: Array<{ text: string; font: string; x: number; y: number }> = [];
+  const priceTiles: Array<[number, number, number, number]> = [];
+  const context = {
+    font: "",
+    fillRect: vi.fn(), strokeRect: vi.fn(), fillText: vi.fn((text: string, x = 0, y = 0) => {
+      drawnTexts.push(text);
+      drawnTextOperations.push({ text, font: context.font, x, y });
+    }), drawImage: vi.fn(),
+    createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+    beginPath: vi.fn(), rect: vi.fn(), clip: vi.fn(), save: vi.fn(), restore: vi.fn(),
+    roundRect: vi.fn((_x: number, _y: number, width: number, height: number) => { priceTiles.push([_x, _y, width, height]); }), fill: vi.fn(),
+    measureText: vi.fn((text: string) => ({ width: text.length * 9 })),
+  };
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => current }));
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
-    fillRect: vi.fn(), strokeRect: vi.fn(), fillText: vi.fn(), drawImage: vi.fn(),
-  } as unknown as CanvasRenderingContext2D);
-  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((callback) => callback(new Blob(["synthetic png"], { type: "image/png" })));
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (callback) {
+    cardSizes.push([this.width, this.height]);
+    callback(new Blob(["synthetic png"], { type: "image/png" }));
+  });
+  return { cardSizes, drawnTexts, drawnTextOperations, priceTiles };
 }
 
 async function openShareMenu(user: ReturnType<typeof userEvent.setup>, resortName: string) {
@@ -151,8 +170,8 @@ describe("OwnerReadyStayInventory", () => {
 
     const facebookLink = within(menu).getByRole("menuitem", { name: "Facebook" }) as HTMLAnchorElement;
     const facebookUrl = new URL(facebookLink.href);
-    expect(facebookUrl.searchParams.get("u")).toBe("http://localhost:3000/ready-stays/stay-1");
-    expect(facebookUrl.searchParams.get("quote")).toContain("$30 per point ($780 total)");
+    expect(facebookUrl.searchParams.get("u")).toBe("https://hannadvc.com/ready-stays/stay-1");
+    expect(facebookUrl.searchParams.get("quote")).toContain("USD $780 total stay price");
     expect(facebookUrl.searchParams.get("quote")).not.toMatch(/owner payout|bonus/i);
   });
 
@@ -165,7 +184,7 @@ describe("OwnerReadyStayInventory", () => {
 
     await openShareMenu(user, "Bay Lake Tower");
     await user.click(screen.getByRole("menuitem", { name: "Copy link" }));
-    expect(writeText).toHaveBeenCalledWith("http://localhost:3000/ready-stays/stay-1");
+    expect(writeText).toHaveBeenCalledWith("https://hannadvc.com/ready-stays/stay-1");
     expect(screen.getByRole("status")).toHaveTextContent("Link copied");
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
@@ -183,8 +202,12 @@ describe("OwnerReadyStayInventory", () => {
     expect(screen.getByRole("button", { name: "Share Bay Lake Tower Ready Stay" })).toHaveFocus();
   });
 
-  it.each(["Instagram", "TikTok"] as const)("uses the native share handoff for %s when available", async (target) => {
-    stubCurrentShareListing({ resortName: "Saratoga Springs" });
+  it.each([
+    { target: "Instagram" as const, formatChoice: "Feed", format: "feed", dimensions: [1080, 1350] },
+    { target: "Instagram" as const, formatChoice: "Story", format: "story", dimensions: [1080, 1920] },
+    { target: "TikTok" as const, formatChoice: null, format: "story", dimensions: [1080, 1920] },
+  ])("uses the selected $target $format format for native image sharing", async ({ target, formatChoice, dimensions }) => {
+    const { cardSizes, drawnTexts, drawnTextOperations, priceTiles } = stubCurrentShareListing({ resortName: "Saratoga Springs" });
     const user = userEvent.setup();
     const share = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "share", { configurable: true, value: share });
@@ -193,16 +216,35 @@ describe("OwnerReadyStayInventory", () => {
 
     await openShareMenu(user, "Saratoga Springs");
     await user.click(screen.getByRole("menuitem", { name: target }));
-    expect(screen.getByRole("dialog", { name: `Continue to ${target}` })).toBeInTheDocument();
+    if (formatChoice) {
+      await user.click(screen.getByRole("button", { name: new RegExp(formatChoice) }));
+    }
+    await screen.findByRole("dialog", { name: new RegExp(`Continue to ${target}`) });
     expect(share).not.toHaveBeenCalled();
     await continueShare(user);
     expect(share).toHaveBeenCalledWith(expect.objectContaining({
-      text: expect.stringContaining("$30 per point ($780 total)"),
+      text: expect.stringContaining("USD $780 total stay price"),
       files: [expect.any(File)],
     }));
+    expect(share.mock.calls[0][0].text).toContain("Deluxe Studio · Preferred View");
+    expect(share.mock.calls[0][0].text).toContain("2 nights");
+    expect(share.mock.calls[0][0].text).toContain("Price and availability subject to change.");
     expect((share.mock.calls[0][0] as ShareData).files?.[0]).toBeInstanceOf(File);
     expect(((share.mock.calls[0][0] as ShareData).files?.[0] as File).type).toBe("image/png");
-    expect((share.mock.calls[0][0] as ShareData).text).toContain("http://localhost:3000/ready-stays/stay-1");
+    expect((share.mock.calls[0][0] as ShareData).text).toContain("https://hannadvc.com/ready-stays/stay-1");
+    expect(cardSizes).toContainEqual(dimensions);
+    const currency = drawnTextOperations.find(({ text }) => text === "USD");
+    const amount = drawnTextOperations.find(({ text }) => text === "$780");
+    expect(currency).toBeDefined();
+    expect(amount).toBeDefined();
+    expect(currency?.y).toBe(amount?.y);
+    expect(Number(currency?.font.match(/(\d+)px/)?.[1])).toBeLessThan(Number(amount?.font.match(/(\d+)px/)?.[1]));
+    expect(priceTiles[0][3]).toBeLessThan(200);
+    expect(priceTiles[0][2]).toBeLessThan(500);
+    expect(drawnTexts).toContain("total stay price");
+    expect(drawnTexts).toContain("Price and availability subject to change.");
+    expect(drawnTexts).toContain("https://hannadvc.com/ready-stays/stay-1");
+    expect(drawnTexts).not.toContain("GUEST PRICE");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
@@ -216,6 +258,7 @@ describe("OwnerReadyStayInventory", () => {
 
     await openShareMenu(user, "Bay Lake Tower");
     await user.click(screen.getByRole("menuitem", { name: "Instagram" }));
+    await user.click(screen.getByRole("button", { name: "Feed · 4:5" }));
     await continueShare(user);
     await waitFor(() => expect(share).toHaveBeenCalled());
     await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
@@ -232,13 +275,26 @@ describe("OwnerReadyStayInventory", () => {
 
     await openShareMenu(user, "Bay Lake Tower");
     await user.click(screen.getByRole("menuitem", { name: "Instagram" }));
-    const dialog = screen.getByRole("dialog", { name: "Share on Instagram" });
+    await user.click(screen.getByRole("button", { name: "Feed · 4:5" }));
+    const dialog = await screen.findByRole("dialog", { name: "Share on Instagram" });
     expect(within(dialog).getByRole("button", { name: "Download social card" })).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Copy caption" })).toBeInTheDocument();
-    expect(within(dialog).getByText("Download the card, then share it in the app.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Copy caption + link" })).toBeInTheDocument();
+    expect(within(dialog).getByText("Download the Feed card, then choose where to post in Instagram.")).toBeInTheDocument();
     expect(share).not.toHaveBeenCalled();
     await user.click(within(dialog).getByRole("button", { name: "Close sharing" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("prepares the landscape card for manual Facebook group posting", async () => {
+    const { cardSizes } = stubCurrentShareListing();
+    const user = userEvent.setup();
+    render(<OwnerReadyStayInventory items={[readyStay()]} activeCount={1} pendingReviewCount={0} potentialPayoutLabel="$736" />);
+
+    await openShareMenu(user, "Bay Lake Tower");
+    await user.click(screen.getByRole("menuitem", { name: "Facebook groups" }));
+    const dialog = await screen.findByRole("dialog", { name: "Share on Facebook groups" });
+    expect(within(dialog).getByText("Download the landscape card for your group post.")).toBeInTheDocument();
+    expect(cardSizes).toContainEqual([1200, 630]);
   });
 
   it("copies a public-only caption from the social fallback", async () => {
@@ -250,10 +306,11 @@ describe("OwnerReadyStayInventory", () => {
 
     await openShareMenu(user, "Bay Lake Tower");
     await user.click(screen.getByRole("menuitem", { name: "TikTok" }));
-    const dialog = screen.getByRole("dialog", { name: "Share on TikTok" });
-    await user.click(within(dialog).getByRole("button", { name: "Copy caption" }));
-    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("$30 per point ($780 total)"));
-    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("http://localhost:3000/ready-stays/stay-1"));
+    const dialog = await screen.findByRole("dialog", { name: "Share on TikTok" });
+    await user.click(within(dialog).getByRole("button", { name: "Copy caption + link" }));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("USD $780 total stay price"));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("https://hannadvc.com/ready-stays/stay-1"));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("Price and availability subject to change."));
     expect(writeText).not.toHaveBeenCalledWith(expect.stringMatching(/owner payout|bonus/i));
   });
 

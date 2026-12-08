@@ -4,6 +4,7 @@ import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { isPublicReadyStayRow } from "@/lib/ready-stays/visibility";
 import { resolveReadyStayEffectiveStatus } from "@/lib/ready-stays/effective-status";
+import { resolveResortImage } from "@/lib/resort-image";
 
 export const dynamic = "force-dynamic";
 
@@ -42,7 +43,7 @@ export async function GET(
   const ownerIds = Array.from(new Set([user.id, owner.id, owner.user_id].filter((value): value is string => Boolean(value))));
   const { data: stay, error: stayError } = await db
     .from("ready_stays")
-    .select("id, owner_id, status, verification_status, is_test_listing, is_visible_publicly, slug, title, image_url, check_out, check_in, expires_at, locked_until, sold_booking_request_id, guest_price_per_point_cents, points, resorts(name)")
+    .select("id, owner_id, status, verification_status, is_test_listing, is_visible_publicly, slug, title, image_url, check_out, check_in, room_type, expires_at, locked_until, sold_booking_request_id, guest_price_per_point_cents, points, resorts(name, slug, calculator_code)")
     .eq("id", id)
     .maybeSingle();
   if (stayError) return json({ error: "Unable to verify listing availability." }, 500);
@@ -77,14 +78,17 @@ export async function GET(
   }
 
   const resorts = Array.isArray(stay.resorts) ? stay.resorts[0] : stay.resorts;
+  const resortImage = resolveResortImage({ resortCode: resorts?.calculator_code, resortSlug: resorts?.slug, imageIndex: 1 });
   return json({
     id: stay.id,
     resortName: resorts?.name ?? "Disney Vacation Club resort",
+    roomType: typeof stay.room_type === "string" && stay.room_type.trim() ? stay.room_type.trim() : null,
     checkIn: stay.check_in,
     checkOut: stay.check_out,
     points,
     guestPricePerPointCents,
     guestTotalCents,
+    imageUrl: resortImage.url,
     href: `/ready-stays/${stay.id}`,
   });
 }

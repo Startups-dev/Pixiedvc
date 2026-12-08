@@ -31,9 +31,9 @@ describe("GET /api/owner/ready-stays/[id]/share", () => {
     stayRow = {
       id: "stay-1", owner_id: "owner-record-1", status: "active", verification_status: "approved",
       is_test_listing: false, is_visible_publicly: true, slug: "stay-1", title: "Ready Stay",
-      image_url: "/listing.png", check_out: "2027-01-20", check_in: "2027-01-18", expires_at: null,
+      image_url: "/listing.png", check_out: "2027-01-20", check_in: "2027-01-18", room_type: "Deluxe Studio - Preferred View", expires_at: null,
       locked_until: null, guest_price_per_point_cents: 3000, points: 26,
-      resorts: { name: "Saratoga Springs" },
+      resorts: { name: "Saratoga Springs", slug: "saratoga-springs", calculator_code: "SSR" },
     };
   });
 
@@ -44,7 +44,15 @@ describe("GET /api/owner/ready-stays/[id]/share", () => {
     expect(await response.json()).toMatchObject({
       resortName: "Saratoga Springs", guestPricePerPointCents: 3000,
       guestTotalCents: 78000, href: "/ready-stays/stay-1",
+      roomType: "Deluxe Studio - Preferred View",
+      imageUrl: expect.stringMatching(/\/storage\/v1\/object\/public\/resorts\/saratoga-springs-resort\/SSR1\.png$/),
     });
+  });
+
+  it("leaves the room/view blank when the authoritative listing value is missing", async () => {
+    stayRow = { ...stayRow, room_type: null };
+    const response = await GET(new Request("http://localhost"), { params: { id: "stay-1" } });
+    expect(await response.json()).toMatchObject({ roomType: null });
   });
 
   it.each([
