@@ -69,6 +69,48 @@ describe("owner secondary subpage view models", () => {
     expect(testExpired.displayStatusLabel).toBe("Test listing · Expired — not booked");
   });
 
+  it("carries only the saved guest listing price into public share data", () => {
+    const [shareable, unavailable] = buildOwnerReadyStayListItems([
+      {
+        id: "shareable",
+        status: "active",
+        verification_status: "approved",
+        check_in: "2027-01-18",
+        check_out: "2027-01-20",
+        room_type: "Studio",
+        points: 26,
+        owner_price_per_point_cents: 2300,
+        guest_price_per_point_cents: 3000,
+        slug: "saratoga-jan-2027",
+        title: "Saratoga Ready Stay",
+        image_url: "https://hannadvc.test/public.jpg",
+        resorts: { name: "Saratoga Springs" },
+      },
+      {
+        id: "unavailable",
+        status: "active",
+        verification_status: "approved",
+        check_in: "2027-01-18",
+        check_out: "2027-01-20",
+        room_type: "Studio",
+        points: 26,
+        owner_price_per_point_cents: 2300,
+        guest_price_per_point_cents: null,
+        slug: "saratoga-jan-2027-no-price",
+        title: "Saratoga Ready Stay",
+        image_url: "https://hannadvc.test/public.jpg",
+        resorts: { name: "Saratoga Springs" },
+      },
+    ], new Date("2026-12-07T12:00:00.000Z"));
+
+    expect(shareable.publicHref).toBe("/ready-stays/shareable");
+    expect(shareable.shareGuestPricePerPointCents).toBe(3000);
+    expect(shareable.shareGuestTotalCents).toBe(78000);
+    expect(unavailable.publicHref).toBe("/ready-stays/unavailable");
+    expect(unavailable.shareGuestPricePerPointCents).toBeNull();
+    expect(unavailable.shareGuestTotalCents).toBeNull();
+  });
+
   it("separates an expired Ready Stay estimate from a booked source rental requiring review", () => {
     const [stay] = buildOwnerReadyStayListItems([
       {

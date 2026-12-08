@@ -4,6 +4,7 @@ import { ArrowRight, Plus } from "lucide-react";
 import { Button } from "@pixiedvc/design-system";
 import type { OwnerReadyStayListItem } from "@/lib/owner/secondary-subpages";
 import { resolveResortImage } from "@/lib/resort-image";
+import OwnerReadyStayShare from "./OwnerReadyStayShare";
 
 type OwnerReadyStayInventoryProps = {
   items: OwnerReadyStayListItem[];
@@ -120,12 +121,29 @@ function OwnerReadyStayCard({ stay }: { stay: OwnerReadyStayListItem }) {
                   Not public yet
                 </span>
               )}
+            </div>
+            <div className="flex flex-nowrap items-center gap-3">
               <Button asChild className="!rounded-md !bg-[#10224A] !px-6 !py-3 !shadow-none">
                 <Link href={stay.detailHref} className="!text-white hover:!text-white">
                   Manage listing
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Link>
               </Button>
+              {stay.publicHref &&
+              stay.displayStatusTone === "live" &&
+              !stay.isTestListing &&
+              stay.shareGuestPricePerPointCents != null &&
+              stay.shareGuestTotalCents != null ? (
+                <OwnerReadyStayShare
+                  id={stay.id}
+                  resortName={stay.resortLabel}
+                  dateLabel={stay.dateLabel}
+                  pointsLabel={stay.pointsLabel}
+                  guestPricePerPointCents={stay.shareGuestPricePerPointCents}
+                  guestTotalCents={stay.shareGuestTotalCents}
+                  href={stay.publicHref}
+                />
+              ) : null}
             </div>
           </div>
         </div>

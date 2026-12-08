@@ -20,6 +20,7 @@ export type OwnerReadyStayListInput = {
   room_type: string | null;
   points: number | null;
   owner_price_per_point_cents: number | null;
+  guest_price_per_point_cents?: number | null;
   owner_payout_rate_cents?: number | null;
   reservation_proof_uploaded_at?: string | null;
   updated_at?: string | null;
@@ -59,6 +60,8 @@ export type OwnerReadyStayListItem = {
   publicHref: string | null;
   imageUrl: string;
   imageAlt: string;
+  shareGuestPricePerPointCents: number | null;
+  shareGuestTotalCents: number | null;
 };
 
 export type OwnerMembershipListItem = {
@@ -232,6 +235,14 @@ export function buildOwnerReadyStayListItems(rows: OwnerReadyStayListInput[], no
       publicHref: isPublicReadyStayRow(row, now instanceof Date ? now.getTime() : now) ? `/ready-stays/${row.id}` : null,
       imageUrl: image.url,
       imageAlt: `${resortLabel} resort`,
+      shareGuestPricePerPointCents:
+        typeof row.guest_price_per_point_cents === "number" && Number.isFinite(row.guest_price_per_point_cents) && row.guest_price_per_point_cents > 0
+          ? row.guest_price_per_point_cents
+          : null,
+      shareGuestTotalCents:
+        typeof row.guest_price_per_point_cents === "number" && Number.isFinite(row.guest_price_per_point_cents) && row.guest_price_per_point_cents > 0 && points > 0
+          ? Math.round(row.guest_price_per_point_cents * points)
+          : null,
     };
   });
 }
