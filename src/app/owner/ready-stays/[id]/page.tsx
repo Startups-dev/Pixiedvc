@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Button, Card } from "@pixiedvc/design-system";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import ReadyStayMarkdownForm from "@/components/owner/ReadyStayMarkdownForm";
+import ReadyStayShare from "@/components/ready-stays/ReadyStayShare";
 import OwnerPageHeader from "@/components/owner/shared/OwnerPageHeader";
 import { buildOwnerReadyStayListItems, type OwnerReadyStayListItem } from "@/lib/owner/secondary-subpages";
 import { getActiveFoundingOwnerBonusCents } from "@/lib/founding-owner-bonus";
@@ -183,12 +184,26 @@ export default async function OwnerReadyStayDetailPage({
                 {formatDate(readyStay.check_in)} - {formatDate(readyStay.check_out)}
               </p>
             </div>
-            <div
-              className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold tracking-[0.16em] ${statusClassName(displayItem.displayStatusTone)}`}
-              style={statusStyle(displayItem.displayStatusTone)}
-            >
-              <StatusMarker tone={displayItem.displayStatusTone} />
-              {displayItem.displayStatusLabel}
+            <div className="flex flex-wrap items-center gap-3">
+              <div
+                className={`inline-flex items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold tracking-[0.16em] ${statusClassName(displayItem.displayStatusTone)}`}
+                style={statusStyle(displayItem.displayStatusTone)}
+              >
+                <StatusMarker tone={displayItem.displayStatusTone} />
+                {displayItem.displayStatusLabel}
+              </div>
+              {displayItem.displayStatusTone === "live" && displayItem.publicHref && !effective.isTestListing ? (
+                <ReadyStayShare
+                  id={readyStay.id}
+                  resortName={displayItem.resortLabel}
+                  dateLabel={`${readyStay.check_in} – ${readyStay.check_out}`}
+                  pointsLabel={`${points} points`}
+                  guestPricePerPointCents={Number(readyStay.guest_price_per_point_cents ?? 0)}
+                  guestTotalCents={Number(readyStay.guest_price_per_point_cents ?? 0) * points}
+                  href={`/ready-stays/${readyStay.id}`}
+                  dataEndpoint={`/api/ready-stays/${encodeURIComponent(readyStay.id)}/share`}
+                />
+              ) : null}
             </div>
           </div>
 

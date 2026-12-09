@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { resolveReadyStaySignals } from "@/lib/ready-stays/signal-engine";
 import type { ReadyStayShowcaseItem } from "@/lib/ready-stays/showcase-mock";
+import ReadyStayShare from "@/components/ready-stays/ReadyStayShare";
 
 type ReadyStayCardProps = {
   item: ReadyStayShowcaseItem;
@@ -38,6 +39,7 @@ export default function ReadyStayCard({ item, compact = false }: ReadyStayCardPr
   const destination = item.href?.trim() || `/ready-stays/${item.id}`;
   const isValidDetailDestination = destination.startsWith("/ready-stays/") && destination !== "/ready-stays";
   const safeDestination = isValidDetailDestination ? destination : "/ready-stays";
+  const canShare = item.status === "active" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(item.id);
   const signals = resolveReadyStaySignals({
     checkIn: item.startDate,
     totalPriceCents: Math.round(item.totalPriceUsd * 100),
@@ -51,25 +53,30 @@ export default function ReadyStayCard({ item, compact = false }: ReadyStayCardPr
         : null;
 
   return (
-    <Link
-      href={safeDestination}
-      aria-label={
-        availabilityLabel
-          ? `${availabilityLabel} stay: ${item.title}. Browse current stays.`
-          : `View ready stay: ${item.title}`
-      }
+    <article
       className={`group relative overflow-hidden rounded-3xl border border-white/20 shadow-[0_16px_45px_rgba(15,23,42,0.2)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_24px_55px_rgba(15,23,42,0.28)] ${
-        compact ? "min-h-[220px]" : "min-h-[460px]"
+        compact ? "h-[220px]" : "h-[460px]"
       }`}
     >
+      <Link
+        href={safeDestination}
+        aria-label={
+          availabilityLabel
+            ? `${availabilityLabel} stay: ${item.title}. Browse current stays.`
+            : `View ready stay: ${item.title}`
+        }
+        className="absolute inset-0 z-20"
+      >
+        <span className="sr-only">View details</span>
+      </Link>
       <img
         src={item.imageUrl}
         alt={`${item.resortName} ready stay`}
-        className="h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
+        className="absolute inset-0 z-0 h-full w-full object-cover transition duration-500 group-hover:scale-[1.03]"
         loading="lazy"
       />
-      <div className="absolute inset-x-0 bottom-0 h-[42%] bg-gradient-to-t from-black/26 via-black/10 to-transparent" />
-      <div className="absolute inset-x-0 bottom-0 p-5 sm:p-6">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[42%] bg-gradient-to-t from-black/26 via-black/10 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 p-5 sm:p-6">
         <div
           className={`relative overflow-hidden rounded-2xl border border-white/20 ring-1 ring-white/10 bg-black/40 p-4 shadow-lg shadow-black/20 backdrop-blur-sm transition duration-300 group-hover:border-white/30 sm:p-5 ${
             compact ? "max-w-[88%]" : "max-w-[80%]"
@@ -125,15 +132,29 @@ export default function ReadyStayCard({ item, compact = false }: ReadyStayCardPr
             ) : null}
           </div>
 
-          <span className="relative z-10 mt-6 inline-flex items-center rounded-full border border-white/70 bg-white/22 px-4 py-2 text-xs font-semibold uppercase tracking-[0.16em] !text-white transition duration-300 hover:-translate-y-0.5 hover:border-white hover:bg-white/30 group-hover:border-white group-hover:bg-white/28">
-            {availabilityLabel ? "Browse Current Stays" : "Book Instantly"}
-          </span>
+          <div className="pointer-events-auto relative z-20 mt-6 flex flex-wrap items-center gap-2">
+            <Link href={safeDestination} className="inline-flex items-center rounded-full border border-white/70 bg-white/22 px-4 py-2 text-xs font-semibold uppercase tracking-[0.16em] !text-white transition duration-300 hover:-translate-y-0.5 hover:border-white hover:bg-white/30 group-hover:border-white group-hover:bg-white/28">
+              {availabilityLabel ? "Browse Current Stays" : "View Details"}
+            </Link>
+            {canShare ? (
+              <ReadyStayShare
+                id={item.id}
+                resortName={item.resortName}
+                dateLabel={`${item.startDate} – ${item.endDate}`}
+                pointsLabel=""
+                guestPricePerPointCents={0}
+                guestTotalCents={Math.round(item.totalPriceUsd * 100)}
+                href={`/ready-stays/${item.id}`}
+                dataEndpoint={`/api/ready-stays/${encodeURIComponent(item.id)}/share`}
+              />
+            ) : null}
+          </div>
         </div>
       </div>
       <div className="sr-only">
         <span>{item.badge}</span>
         <span>{item.resortName}</span>
       </div>
-    </Link>
+    </article>
   );
 }

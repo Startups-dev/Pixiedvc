@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import ReadyStayDetailPage from "./page";
@@ -81,6 +82,25 @@ describe("public Ready Stay detail navigation", () => {
       "href",
       `/ready-stays/${publicStay.id}/book`,
     );
+    expect(screen.getByRole("button", { name: "Share Saratoga Springs Ready Stay" })).toBeInTheDocument();
+  });
+
+  it("uses the public share endpoint from the public detail page without navigating away", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+      id: publicStay.id, resortName: "Saratoga Springs", checkIn: publicStay.check_in,
+      checkOut: publicStay.check_out, points: 26, guestPricePerPointCents: 3000,
+      guestTotalCents: 78000, imageUrl: "/synthetic-resort.jpg", roomType: publicStay.room_type,
+      href: `/ready-stays/${publicStay.id}`,
+    }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    render(await ReadyStayDetailPage({ params: { id: publicStay.id } }));
+    await user.click(screen.getByRole("button", { name: "Share Saratoga Springs Ready Stay" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      `/api/ready-stays/${publicStay.id}/share`, expect.objectContaining({ cache: "no-store" }),
+    ));
+    expect(screen.getByRole("menu", { name: "Share this Ready Stay" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Book this stay" })).toHaveAttribute("href", `/ready-stays/${publicStay.id}/book`);
   });
 
   it.each([

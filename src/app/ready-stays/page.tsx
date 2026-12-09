@@ -3,7 +3,8 @@ import Link from "next/link";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { getCurrentUserAdminState } from "@/lib/admin";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
-import { isAdminOrPublicReadyStayRow } from "@/lib/ready-stays/visibility";
+import { isAdminOrPublicReadyStayRow, isPublicReadyStayRow } from "@/lib/ready-stays/visibility";
+import type { ReadyStayVisibilityRow } from "@/lib/ready-stays/visibility";
 import ReadyStaysMarketplaceClient from "@/components/ready-stays/ReadyStaysMarketplaceClient";
 import ReadyStaysSection from "@/components/ready-stays-showcase/ReadyStaysSection";
 import {
@@ -149,7 +150,7 @@ export default async function ReadyStaysPublicPage({
     });
   }
   const visibleReadyStays = (readyStays ?? []).filter((stay) => {
-    return isAdminOrPublicReadyStayRow(stay, isAdmin, nowMs, today);
+    return isAdminOrPublicReadyStayRow(stay as ReadyStayVisibilityRow, isAdmin, nowMs, today);
   }).filter((stay) => {
     if (resortFilter.requested && stay.resort_id !== resortFilter.id) return false;
     if (!matchesReadyStayDates(stay, requestedCheckIn, requestedCheckOut)) return false;
@@ -164,7 +165,11 @@ export default async function ReadyStaysPublicPage({
     if (pointsMax != null && stay.points > pointsMax) return false;
 
     return true;
-  });
+  }).map((stay) => ({
+    ...stay,
+    resorts: Array.isArray(stay.resorts) ? stay.resorts[0] ?? null : stay.resorts,
+    shareEligible: stay.status === "active" && !stay.is_test_listing && isPublicReadyStayRow(stay as ReadyStayVisibilityRow, nowMs, today),
+  }));
 
   return (
     <main className="mx-auto max-w-6xl space-y-10 px-6 py-12">

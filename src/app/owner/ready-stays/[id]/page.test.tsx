@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 
-import { render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type ReadyStayRow = {
   id: string;
@@ -14,6 +15,8 @@ type ReadyStayRow = {
   room_type: string | null;
   points: number | null;
   owner_price_per_point_cents: number | null;
+  guest_price_per_point_cents?: number | null;
+  is_test_listing?: boolean | null;
   created_at: string | null;
   updated_at: string | null;
   reservation_proof_uploaded_at: string | null;
@@ -69,6 +72,8 @@ function activeReadyStay(overrides: Partial<ReadyStayRow> = {}): ReadyStayRow {
     room_type: overrides.room_type ?? "Deluxe Studio - Lake View",
     points: overrides.points ?? 32,
     owner_price_per_point_cents: overrides.owner_price_per_point_cents ?? 2300,
+    guest_price_per_point_cents: overrides.guest_price_per_point_cents ?? 3000,
+    is_test_listing: overrides.is_test_listing ?? false,
     created_at: overrides.created_at ?? "2026-08-01T00:00:00.000Z",
     updated_at: overrides.updated_at ?? "2026-08-02T00:00:00.000Z",
     reservation_proof_uploaded_at: overrides.reservation_proof_uploaded_at ?? "2026-08-01T00:00:00.000Z",
@@ -85,6 +90,7 @@ function activeReadyStay(overrides: Partial<ReadyStayRow> = {}): ReadyStayRow {
 }
 
 describe("OwnerReadyStayDetailPage", () => {
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(() => {
     readyStayRow = activeReadyStay();
   });
@@ -107,6 +113,25 @@ describe("OwnerReadyStayDetailPage", () => {
     expect(screen.getByRole("link", { name: "View public listing" })).toHaveAttribute("href", "/ready-stays/stay-1");
     expect(screen.getByRole("link", { name: "Back to Ready Stays" })).toHaveAttribute("href", "/owner/ready-stays");
     expect(screen.getByRole("button", { name: "Edit payout" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Share Bay Lake Tower Ready Stay" })).toBeInTheDocument();
+  });
+
+  it("uses the public share endpoint from owner detail and keeps the detail route available", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+      id: "stay-1", resortName: "Bay Lake Tower", checkIn: "2027-09-01", checkOut: "2027-09-03",
+      points: 32, guestPricePerPointCents: 3000, guestTotalCents: 96000,
+      imageUrl: "/synthetic.jpg", roomType: "Deluxe Studio - Lake View", href: "/ready-stays/stay-1",
+    }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    const { default: OwnerReadyStayDetailPage } = await import("./page");
+    render(await OwnerReadyStayDetailPage({ params: { id: "stay-1" }, searchParams: {} }));
+    await user.click(screen.getByRole("button", { name: "Share Bay Lake Tower Ready Stay" }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      "/api/ready-stays/stay-1/share", expect.objectContaining({ cache: "no-store" }),
+    ));
+    expect(screen.getByRole("menu", { name: "Share this Ready Stay" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View public listing" })).toHaveAttribute("href", "/ready-stays/stay-1");
   });
 
   it("does not link pending non-public listings to the public route", async () => {

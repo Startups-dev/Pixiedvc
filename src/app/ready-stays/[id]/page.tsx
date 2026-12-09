@@ -8,7 +8,9 @@ import { getCurrentUserAdminState } from "@/lib/admin";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getReadyStayGuestTotalCents } from "@/lib/ready-stays/test-pricing";
 import { isAdminOrPublicReadyStayRow } from "@/lib/ready-stays/visibility";
+import { isPublicReadyStayRow, type ReadyStayVisibilityRow } from "@/lib/ready-stays/visibility";
 import { resolveResortImage } from "@/lib/resort-image";
+import ReadyStayShare from "@/components/ready-stays/ReadyStayShare";
 
 function formatDate(value: string) {
   const date = new Date(value);
@@ -64,13 +66,14 @@ export default async function ReadyStayDetailPage({
     .in("status", ["active", "test"])
     .maybeSingle();
 
-  if (!stay || !isAdminOrPublicReadyStayRow(stay, isAdmin)) {
+  if (!stay || !isAdminOrPublicReadyStayRow(stay as ReadyStayVisibilityRow, isAdmin)) {
     redirect("/ready-stays");
   }
 
-  const resortName = stay.resorts?.name ?? "Resort";
-  const resortSlug = stay.resorts?.slug ?? null;
-  const resortCode = stay.resorts?.calculator_code ?? null;
+  const stayResort = Array.isArray(stay.resorts) ? stay.resorts[0] : stay.resorts;
+  const resortName = stayResort?.name ?? "Resort";
+  const resortSlug = stayResort?.slug ?? null;
+  const resortCode = stayResort?.calculator_code ?? null;
   const imageIndex = imageIndexFromId(stay.id);
   const image = resolveResortImage({ resortSlug, resortCode, imageIndex });
   const badge = holidayLabel(stay.season_type);
@@ -81,6 +84,7 @@ export default async function ReadyStayDetailPage({
       ? stay.original_guest_price_per_point_cents * stay.points
       : null;
   const ctaHref = `/ready-stays/${stay.id}/book`;
+  const canShare = stay.status === "active" && !stay.is_test_listing && isPublicReadyStayRow(stay as ReadyStayVisibilityRow);
 
   return (
     <main className="mx-auto max-w-6xl space-y-10 px-6 py-12">
@@ -154,7 +158,21 @@ export default async function ReadyStayDetailPage({
         <aside className="space-y-4">
           <Card className="sticky top-24 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
             <p className="text-xs uppercase tracking-[0.3em] text-muted">Ready Stay</p>
-            <h1 className="mt-3 text-2xl font-semibold text-ink">{resortName}</h1>
+            <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
+              <h1 className="text-2xl font-semibold text-ink">{resortName}</h1>
+              {canShare ? (
+                <ReadyStayShare
+                  id={stay.id}
+                  resortName={resortName}
+                  dateLabel={`${stay.check_in} – ${stay.check_out}`}
+                  pointsLabel={`${stay.points} points`}
+                  guestPricePerPointCents={Number(stay.guest_price_per_point_cents)}
+                  guestTotalCents={totalPriceCents}
+                  href={`/ready-stays/${stay.id}`}
+                  dataEndpoint={`/api/ready-stays/${encodeURIComponent(stay.id)}/share`}
+                />
+              ) : null}
+            </div>
             <p className="mt-2 text-sm text-muted">
               {formatDate(stay.check_in)} – {formatDate(stay.check_out)}
             </p>

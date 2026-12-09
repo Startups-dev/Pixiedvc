@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ReadyStaysMarketplaceClient from "./ReadyStaysMarketplaceClient";
 
@@ -37,6 +37,7 @@ function makeReadyStay(id: string, points: number, checkIn: string, resortName =
 describe("Ready Stays date filter modes", () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it("preserves homepage dates and resort in specific-date mode", () => {
@@ -387,5 +388,28 @@ describe("Ready Stays date filter modes", () => {
     expect(screen.getByRole("button", { name: "Close" })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "I have specific dates" })).toHaveLength(2);
     expect(screen.queryByText("Holiday")).not.toBeInTheDocument();
+  });
+
+  it("opens public sharing from a marketplace card without activating View Details", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({
+      id: "ready-live", resortName: "Bay Lake Tower", checkIn: "2027-01-18", checkOut: "2027-01-20",
+      points: 26, guestPricePerPointCents: 3000, guestTotalCents: 78000,
+      imageUrl: "/synthetic.jpg", roomType: "Deluxe Studio · Preferred View", href: "/ready-stays/ready-live",
+    }) });
+    vi.stubGlobal("fetch", fetchMock);
+    const { container } = render(<ReadyStaysMarketplaceClient
+      readyStays={[{ ...makeReadyStay("ready-live", 26, "2027-01-18"), shareEligible: true }]}
+      resorts={resorts}
+      searchParams={{}}
+    />);
+    const share = screen.getByRole("button", { name: "Share Bay Lake Tower Ready Stay" });
+    expect(share.closest("a")).toBeNull();
+    expect(screen.getByRole("link", { name: "View Details" })).toHaveAttribute("href", "/ready-stays/ready-live");
+    fireEvent.click(share);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      "/api/ready-stays/ready-live/share", expect.objectContaining({ cache: "no-store" }),
+    ));
+    expect(screen.getByRole("menu", { name: "Share this Ready Stay" })).toBeInTheDocument();
+    expect(container.querySelector("button[aria-label='Share Bay Lake Tower Ready Stay']")?.closest("a")).toBeNull();
   });
 });

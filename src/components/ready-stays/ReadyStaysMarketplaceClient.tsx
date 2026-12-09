@@ -9,6 +9,7 @@ import { resolveResortImage } from "@/lib/resort-image";
 import { getReadyStayGuestTotalCents } from "@/lib/ready-stays/test-pricing";
 import { resolveReadyStaySearchDateFilters, type ReadyStayDateMode } from "@/lib/ready-stays/search";
 import { buildTripIntentQuery } from "@/lib/trip-intent";
+import ReadyStayShare from "@/components/ready-stays/ReadyStayShare";
 
 type ReadyStayRow = {
   id: string;
@@ -23,6 +24,7 @@ type ReadyStayRow = {
   price_reduced_at: string | null;
   is_test_listing?: boolean | null;
   test_guest_total_cents?: number | null;
+  shareEligible?: boolean;
   resorts?: {
     name?: string | null;
     slug?: string | null;
@@ -624,11 +626,25 @@ export default function ReadyStaysMarketplaceClient({
                         </span>
                       ) : null}
                     </div>
-                    <Button asChild size="sm" className="w-full [&_a]:!text-white">
-                      <Link href={`/ready-stays/${stay.id}`} className="!text-white">
-                        View Details
-                      </Link>
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button asChild className="min-w-0 flex-1 [&_a]:!text-white">
+                        <Link href={`/ready-stays/${stay.id}`} className="!text-white">
+                          View Details
+                        </Link>
+                      </Button>
+                      {stay.shareEligible ? (
+                        <ReadyStayShare
+                          id={stay.id}
+                          resortName={resortName}
+                          dateLabel={`${stay.check_in} – ${stay.check_out}`}
+                          pointsLabel={`${stay.points} points`}
+                          guestPricePerPointCents={Number(stay.guest_price_per_point_cents)}
+                          guestTotalCents={totalPriceCents}
+                          href={`/ready-stays/${stay.id}`}
+                          dataEndpoint={`/api/ready-stays/${encodeURIComponent(stay.id)}/share`}
+                        />
+                      ) : null}
+                    </div>
                   </div>
                 </Card>
               );
