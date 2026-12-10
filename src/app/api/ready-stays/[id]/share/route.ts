@@ -21,6 +21,10 @@ export async function GET(
   context: { params: Promise<{ id: string }> | { id: string } },
 ) {
   const { id } = await context.params;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return json({ error: "Invalid Ready Stay ID." }, 400);
+  }
+
   const supabase = await createSupabaseServerClient();
   const db = getSupabaseAdminClient() ?? supabase;
   const { data: stay, error } = await db

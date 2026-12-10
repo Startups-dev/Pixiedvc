@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { getSupabaseAdminClient } from "@/lib/supabase-admin";
+import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { GET } from "./route";
 
 let stay: Record<string, unknown> | null;
@@ -19,8 +21,10 @@ vi.mock("@/lib/supabase-admin", () => ({
 describe("GET /api/ready-stays/[id]/share", () => {
   beforeEach(() => {
     queryError = false;
+    vi.mocked(createSupabaseServerClient).mockClear();
+    vi.mocked(getSupabaseAdminClient).mockClear();
     stay = {
-      id: "stay-1", status: "active", verification_status: "approved", is_test_listing: false,
+      id: "11111111-1111-4111-8111-111111111111", status: "active", verification_status: "approved", is_test_listing: false,
       is_visible_publicly: true, slug: "saratoga-stay", title: "Saratoga stay", image_url: "/listing.png",
       check_in: "2027-01-18", check_out: "2027-01-20", room_type: "Deluxe Studio - Preferred View",
       expires_at: null, locked_until: null, sold_booking_request_id: null,
@@ -33,13 +37,13 @@ describe("GET /api/ready-stays/[id]/share", () => {
   });
 
   it("serves only guest-facing data to anonymous visitors after current public eligibility checks", async () => {
-    const response = await GET(new Request("https://hannadvc.com"), { params: { id: "stay-1" } });
+    const response = await GET(new Request("https://hannadvc.com"), { params: { id: "11111111-1111-4111-8111-111111111111" } });
     const body = await response.json();
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toContain("no-store");
     expect(body).toMatchObject({
-      id: "stay-1", resortName: "Saratoga Springs", roomType: "Deluxe Studio - Preferred View",
-      points: 26, guestPricePerPointCents: 3000, guestTotalCents: 78000, href: "/ready-stays/stay-1",
+      id: "11111111-1111-4111-8111-111111111111", resortName: "Saratoga Springs", roomType: "Deluxe Studio - Preferred View",
+      points: 26, guestPricePerPointCents: 3000, guestTotalCents: 78000, href: "/ready-stays/11111111-1111-4111-8111-111111111111",
     });
     expect(JSON.stringify(body)).not.toMatch(/owner|bonus|payout|proof|reservation/i);
   });
@@ -55,13 +59,23 @@ describe("GET /api/ready-stays/[id]/share", () => {
     { status: "test", is_visible_publicly: false },
   ])("rejects a listing that is no longer publicly shareable: %o", async (patch) => {
     stay = { ...stay, ...patch };
-    const response = await GET(new Request("https://hannadvc.com"), { params: { id: "stay-1" } });
+    const response = await GET(new Request("https://hannadvc.com"), { params: { id: "11111111-1111-4111-8111-111111111111" } });
     expect(response.status).toBe(409);
+  });
+
+  it("returns a generic 400 for a malformed ID before creating a database client", async () => {
+    const response = await GET(new Request("https://hannadvc.com"), { params: { id: "not-a-valid-listing" } });
+
+    expect(response.status).toBe(400);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(await response.json()).toEqual({ error: "Invalid Ready Stay ID." });
+    expect(createSupabaseServerClient).not.toHaveBeenCalled();
+    expect(getSupabaseAdminClient).not.toHaveBeenCalled();
   });
 
   it("does not return private fields or data when the listing is missing", async () => {
     stay = null;
-    const response = await GET(new Request("https://hannadvc.com"), { params: { id: "missing" } });
+    const response = await GET(new Request("https://hannadvc.com"), { params: { id: "22222222-2222-4222-8222-222222222222" } });
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: "Ready Stay not found." });
   });
