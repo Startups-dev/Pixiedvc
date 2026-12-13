@@ -5,7 +5,8 @@ const sections = [
     id: "commitment",
     title: "Our Commitment to Your Privacy",
     body: [
-      "At HannaDVC, we respect your privacy and take the protection of your personal information seriously. This Privacy Policy explains how we collect, use, and safeguard information when you visit or interact with our website.",
+      "AlphaFlare LLC, operating as HannaDVC, respects your privacy and takes the protection of your personal information seriously. This Privacy Policy explains how we collect, use, and safeguard information when you visit or interact with our website.",
+      "HannaDVC is operated by AlphaFlare LLC, a limited liability company registered in the State of Delaware, United States.",
       "Whether you’re browsing, planning a trip, or requesting a reservation, we aim to be transparent, respectful, and responsible with your data.",
     ],
   },
@@ -138,7 +139,7 @@ export default function PrivacyPage() {
             )}
             {section.id === "contact" && (
               <div className="text-sm text-[#0F2148]/80">
-                <p>HannaDVC</p>
+                <p>AlphaFlare LLC, operating as HannaDVC</p>
                 <p>
                   <span className="mr-2">📧</span>
                   <Link href="mailto:hello@hannadvc.com" className="underline underline-offset-4">

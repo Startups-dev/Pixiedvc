@@ -6,6 +6,7 @@ const sections = [
     title: "1. About HannaDVC",
     body: [
       "HannaDVC is an independent Disney Vacation Club (DVC) rental marketplace.",
+      "HannaDVC is operated by AlphaFlare LLC, a limited liability company registered in the State of Delaware, United States.",
       "We connect Disney Vacation Club owners with guests seeking accommodations at DVC resorts.",
       "HannaDVC is not affiliated with, endorsed by, or sponsored by The Walt Disney Company or Disney Vacation Club.",
     ],
@@ -126,7 +127,7 @@ export default function TermsPage() {
         <h1 className="mt-3 text-4xl font-serif sm:text-5xl">Terms of Service</h1>
         <p className="mt-3 text-sm text-[#0F2148]/70">Last updated: December 2025</p>
         <p className="mt-6 text-base leading-7 text-[#0F2148]/80">
-          Welcome to HannaDVC. These Terms of Service (“Terms”) govern your use of the HannaDVC website and services (the “Site”), operated independently by HannaDVC (“we,” “us,” or “our”).
+          Welcome to HannaDVC. These Terms of Service (“Terms”) govern your use of the HannaDVC website and services (the “Site”), provided by AlphaFlare LLC, operating as HannaDVC (“HannaDVC,” “we,” “us,” or “our”).
         </p>
         <p className="mt-4 text-base leading-7 text-[#0F2148]/80">
           By accessing or using this Site, you agree to be bound by these Terms. If you do not agree, please do not use the Site.
@@ -154,7 +155,7 @@ export default function TermsPage() {
             )}
             {section.id === "contact" && (
               <div className="text-sm text-[#0F2148]/80">
-                <p>HannaDVC</p>
+                <p>AlphaFlare LLC, operating as HannaDVC</p>
                 <p>
                   <span className="mr-2">📧</span>
                   <Link href="mailto:hello@hannadvc.com" className="underline underline-offset-4">

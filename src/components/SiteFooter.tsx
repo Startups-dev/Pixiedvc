@@ -145,8 +145,12 @@ export default function SiteFooter() {
         </div>
 
         <div className="mt-10 border-t border-white/10 pt-6">
-          <p className="max-w-4xl text-xs leading-5 text-white/50">{DISCLAIMER}</p>
-          <p className="mt-3 text-xs text-white/50">© {year} HannaDVC. All rights reserved.</p>
+          <p className="max-w-4xl text-xs leading-5 text-white/50">
+            HannaDVC is operated by AlphaFlare LLC, a limited liability company registered in the State of Delaware, United States.
+            <br />
+            {DISCLAIMER}
+          </p>
+          <p className="mt-3 text-xs text-white/50">© {year} AlphaFlare LLC. All rights reserved. HannaDVC is operated by AlphaFlare LLC.</p>
         </div>
       </div>
     </footer>

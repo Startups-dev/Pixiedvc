@@ -7,6 +7,9 @@ export default function AboutUsPage() {
         and owner.
       </p>
       <p className="mt-4 text-base text-slate-500">
+        HannaDVC is operated by AlphaFlare LLC, a limited liability company registered in the State of Delaware, United States.
+      </p>
+      <p className="mt-4 text-base text-slate-500">
         We focus on verified owners, transparent pricing, and hands-on support so each booking moves forward with
         confidence.
       </p>

@@ -31,6 +31,7 @@ export default function ContactPage() {
               <div className="space-y-2 text-sm text-slate-500">
                 <p className="text-xs uppercase tracking-[0.2em] text-slate-500">Prefer email?</p>
                 <p className="text-base font-semibold text-ink">hello@hannadvc.com</p>
+                <p>AlphaFlare LLC, operating as HannaDVC</p>
               </div>
             </div>
 
