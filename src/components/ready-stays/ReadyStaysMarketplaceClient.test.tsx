@@ -412,4 +412,28 @@ describe("Ready Stays date filter modes", () => {
     expect(screen.getByRole("menu", { name: "Share this Ready Stay" })).toBeInTheDocument();
     expect(container.querySelector("button[aria-label='Share Bay Lake Tower Ready Stay']")?.closest("a")).toBeNull();
   });
+
+  it("hides the generic final-availability badge while retaining the Last-Minute signal", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-01T12:00:00Z"));
+    const { rerender } = render(<ReadyStaysMarketplaceClient
+      readyStays={[makeReadyStay("single-live", 26, "2027-01-18")]}
+      resorts={resorts}
+      searchParams={{}}
+    />);
+    expect(screen.queryByText("Final Availability")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "View Details" })).toHaveClass("whitespace-nowrap");
+    expect(screen.getByRole("link", { name: "View Details" })).toHaveClass("!h-11", "w-full", "!rounded-xl");
+    expect(screen.getByRole("link", { name: "View Details" }).closest(".rounded-3xl")).toHaveClass("w-full", "max-w-full");
+    expect(screen.getByRole("link", { name: "View Details" }).closest("div")?.closest("div")?.className).toContain("mt-auto");
+
+    rerender(<ReadyStaysMarketplaceClient
+      readyStays={[makeReadyStay("last-minute-live", 26, "2026-12-10")]}
+      resorts={resorts}
+      searchParams={{}}
+    />);
+    expect(screen.queryByText("Final Availability")).not.toBeInTheDocument();
+    expect(screen.getByText("Last-Minute")).toBeInTheDocument();
+    vi.useRealTimers();
+  });
 });

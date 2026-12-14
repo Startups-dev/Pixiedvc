@@ -26,15 +26,26 @@ describe("featured Ready Stay sharing", () => {
       guestTotalCents: 78000, imageUrl: "/synthetic.jpg", href: item.href,
     }) });
     vi.stubGlobal("fetch", fetchMock);
-    render(<ReadyStayCard item={item} />);
+    const { container } = render(<ReadyStayCard item={item} />);
     const share = screen.getByRole("button", { name: "Share Saratoga Springs Ready Stay" });
     expect(share.closest("a")).toBeNull();
+    expect(share).toHaveClass("border-0", "bg-transparent", "shadow-none", "text-white");
     expect(screen.getByRole("link", { name: "View Details" })).toHaveAttribute("href", item.href);
+    expect(screen.getByRole("link", { name: "View Details" })).toHaveClass("h-11", "w-full", "whitespace-nowrap");
+    expect(container.querySelector("article")).toHaveClass("w-full", "max-w-full");
+    expect(screen.queryByText("Final Availability")).not.toBeInTheDocument();
     fireEvent.click(share);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       `/api/ready-stays/${item.id}/share`, expect.objectContaining({ cache: "no-store" }),
     ));
     expect(screen.getByRole("menu", { name: "Share this Ready Stay" })).toBeInTheDocument();
+  });
+
+  it("keeps compact featured cards tall enough for stacked actions", () => {
+    const { container } = render(<ReadyStayCard item={item} compact />);
+    expect(container.querySelector("article")).toHaveClass("h-[360px]", "sm:h-[320px]");
+    expect(container.querySelector("article")).toHaveClass("w-full", "max-w-full");
+    expect(screen.getByRole("link", { name: "View Details" })).toHaveClass("h-11", "w-full", "whitespace-nowrap");
   });
 
   it("does not expose Share on a sample fallback card", () => {

@@ -470,12 +470,12 @@ export default function ReadyStaysMarketplaceClient({
   );
 
   return (
-    <div className="grid gap-6 lg:grid-cols-[250px_1fr]">
+    <div className="grid w-full min-w-0 grid-cols-1 gap-6 lg:grid-cols-[250px_minmax(0,1fr)]">
       <aside className="hidden lg:block">
         <div className="sticky top-24 space-y-4">{renderFilters("sidebar")}</div>
       </aside>
 
-      <div className="space-y-6">
+      <div className="w-full min-w-0 space-y-6">
         {searchSummary ? (
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700" aria-label="Current search">
             {searchSummary}
@@ -552,7 +552,7 @@ export default function ReadyStaysMarketplaceClient({
             ) : null}
           </Card>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-3">
+          <div className="grid w-full min-w-0 gap-4 sm:grid-cols-2 2xl:grid-cols-3">
             {sortedReadyStays.map((stay) => {
               const resortName = stay.resorts?.name ?? "Resort";
               const resortSlug = stay.resorts?.slug ?? null;
@@ -587,22 +587,23 @@ export default function ReadyStaysMarketplaceClient({
                 comparableAverageTotalCents,
                 isLowestPriceComparable: similarInventoryCount > 1 && totalPriceCents === lowestComparableTotalCents,
               });
+              const visiblePrimarySignal = signals.primary?.id === "FINAL_AVAILABILITY" ? null : signals.primary;
 
               return (
-                <Card key={stay.id} className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+                <Card key={stay.id} className="flex h-full min-w-0 w-full max-w-full flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
                   <div className="relative h-44 w-full overflow-hidden">
                     <img src={image.url} alt={resortName} className="h-full w-full object-cover" />
                     <div className="absolute inset-0 bg-gradient-to-t from-slate-900/35 to-transparent" />
                     <div className="absolute left-4 top-4 flex flex-col gap-2">
-                      {signals.primary ? (
+                      {visiblePrimarySignal ? (
                         <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-200/80 bg-amber-50/95 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.08em] text-amber-800">
                           <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-amber-500/80" />
-                          {signals.primary.label}
+                          {visiblePrimarySignal.label}
                         </span>
                       ) : null}
                     </div>
                   </div>
-                  <div className="space-y-5 p-5">
+                  <div className="flex flex-1 flex-col p-5">
                     <div>
                       <p className="text-sm font-semibold text-ink">{resortName}</p>
                       <p className="text-xs text-muted">
@@ -614,7 +615,7 @@ export default function ReadyStaysMarketplaceClient({
                         Sleeps {estimatedSleeps(stay.room_type)}
                       </p>
                     </div>
-                    <div className="space-y-1.5">
+                    <div className="mt-5 space-y-1.5">
                       {originalTotalPriceCents ? (
                         <p className="text-sm text-slate-400 line-through">{formatCurrencyFromCents(originalTotalPriceCents)}</p>
                       ) : null}
@@ -626,9 +627,13 @@ export default function ReadyStaysMarketplaceClient({
                         </span>
                       ) : null}
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Button asChild className="min-w-0 flex-1 [&_a]:!text-white">
-                        <Link href={`/ready-stays/${stay.id}`} className="!text-white">
+                    <div className="mt-auto flex flex-col items-center gap-1 pt-5">
+                      <Button
+                        asChild
+                        fullWidth
+                        className="!h-11 !min-h-11 !rounded-xl !px-4 !py-0 text-sm !font-semibold normal-case tracking-normal !shadow-[0_3px_10px_rgba(30,47,92,0.18)] hover:!shadow-[0_5px_12px_rgba(30,47,92,0.2)]"
+                      >
+                        <Link href={`/ready-stays/${stay.id}`} className="!text-white whitespace-nowrap">
                           View Details
                         </Link>
                       </Button>
@@ -642,6 +647,7 @@ export default function ReadyStaysMarketplaceClient({
                           guestTotalCents={totalPriceCents}
                           href={`/ready-stays/${stay.id}`}
                           dataEndpoint={`/api/ready-stays/${encodeURIComponent(stay.id)}/share`}
+                          triggerVariant="card"
                         />
                       ) : null}
                     </div>

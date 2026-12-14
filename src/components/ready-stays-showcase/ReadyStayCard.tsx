@@ -44,6 +44,7 @@ export default function ReadyStayCard({ item, compact = false }: ReadyStayCardPr
     checkIn: item.startDate,
     totalPriceCents: Math.round(item.totalPriceUsd * 100),
   });
+  const visiblePrimarySignal = signals.primary?.id === "FINAL_AVAILABILITY" ? null : signals.primary;
   const normalizedStatus = item.status?.trim().toLowerCase();
   const availabilityLabel =
     normalizedStatus === "sold"
@@ -54,8 +55,8 @@ export default function ReadyStayCard({ item, compact = false }: ReadyStayCardPr
 
   return (
     <article
-      className={`group relative overflow-hidden rounded-3xl border border-white/20 shadow-[0_16px_45px_rgba(15,23,42,0.2)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_24px_55px_rgba(15,23,42,0.28)] ${
-        compact ? "h-[220px]" : "h-[460px]"
+      className={`group relative w-full min-w-0 max-w-full overflow-hidden rounded-3xl border border-white/20 shadow-[0_16px_45px_rgba(15,23,42,0.2)] transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_24px_55px_rgba(15,23,42,0.28)] ${
+        compact ? "h-[360px] sm:h-[320px]" : "h-[460px]"
       }`}
     >
       <Link
@@ -76,11 +77,9 @@ export default function ReadyStayCard({ item, compact = false }: ReadyStayCardPr
         loading="lazy"
       />
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[42%] bg-gradient-to-t from-black/26 via-black/10 to-transparent" />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30 p-5 sm:p-6">
+      <div className={`pointer-events-none absolute inset-x-0 bottom-0 z-30 ${compact ? "p-3 sm:p-4" : "p-5 sm:p-6"}`}>
         <div
-          className={`relative overflow-hidden rounded-2xl border border-white/20 ring-1 ring-white/10 bg-black/40 p-4 shadow-lg shadow-black/20 backdrop-blur-sm transition duration-300 group-hover:border-white/30 sm:p-5 ${
-            compact ? "max-w-[88%]" : "max-w-[80%]"
-          }`}
+          className={`relative overflow-hidden rounded-2xl border border-white/20 ring-1 ring-white/10 bg-black/40 shadow-lg shadow-black/20 backdrop-blur-sm transition duration-300 group-hover:border-white/30 ${compact ? "max-w-full p-3 sm:p-4" : "max-w-[80%] p-4 sm:p-5"}`}
         >
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/14 to-black/28" />
           {availabilityLabel ? (
@@ -95,7 +94,7 @@ export default function ReadyStayCard({ item, compact = false }: ReadyStayCardPr
                 {availabilityLabel}
               </span>
             </div>
-          ) : signals.primary ? (
+          ) : visiblePrimarySignal ? (
             <div className="relative z-10 mb-3">
               <span
                 className={`inline-flex shrink-0 items-center rounded-full border border-white/35 bg-white/10 font-semibold uppercase leading-none !text-white ${
@@ -104,19 +103,19 @@ export default function ReadyStayCard({ item, compact = false }: ReadyStayCardPr
                     : "px-3 py-1 text-[11px] tracking-[0.18em] whitespace-nowrap"
                 }`}
               >
-                {signals.primary.label}
+                {visiblePrimarySignal.label}
               </span>
             </div>
           ) : null}
 
-          <h3 className="relative z-10 text-xl font-semibold !text-white drop-shadow-[0_2px_6px_rgba(2,6,23,0.85)]">
+          <h3 className={`relative z-10 font-semibold !text-white drop-shadow-[0_2px_6px_rgba(2,6,23,0.85)] ${compact ? "text-lg" : "text-xl"}`}>
             {item.resortName} • {item.nights} {item.nights === 1 ? "Night" : "Nights"}
           </h3>
-          <p className="relative z-10 mt-3 text-sm !text-white/90 drop-shadow-[0_1px_3px_rgba(2,6,23,0.7)]">
+          <p className={`relative z-10 text-sm !text-white/90 drop-shadow-[0_1px_3px_rgba(2,6,23,0.7)] ${compact ? "mt-2" : "mt-3"}`}>
             {formatDateRange(item.startDate, item.endDate)} • Sleeps {item.sleeps}
           </p>
 
-          <div className="relative z-10 mt-6 space-y-1.5">
+          <div className={`relative z-10 space-y-1.5 ${compact ? "mt-4" : "mt-6"}`}>
             {item.originalTotalPriceUsd ? (
               <p className="text-sm !text-white/65 line-through">
                 {formatCurrency(item.originalTotalPriceUsd)}
@@ -132,8 +131,8 @@ export default function ReadyStayCard({ item, compact = false }: ReadyStayCardPr
             ) : null}
           </div>
 
-          <div className="pointer-events-auto relative z-20 mt-6 flex flex-wrap items-center gap-2">
-            <Link href={safeDestination} className="inline-flex items-center rounded-full border border-white/70 bg-white/22 px-4 py-2 text-xs font-semibold uppercase tracking-[0.16em] !text-white transition duration-300 hover:-translate-y-0.5 hover:border-white hover:bg-white/30 group-hover:border-white group-hover:bg-white/28">
+          <div className={`pointer-events-auto relative z-20 flex flex-col items-stretch gap-1.5 ${compact ? "mt-4" : "mt-6"}`}>
+            <Link href={safeDestination} className="inline-flex h-11 min-h-11 w-full items-center justify-center rounded-xl bg-[#10224A] px-4 text-sm font-semibold !text-white shadow-[0_3px_10px_rgba(16,34,74,0.2)] transition hover:bg-[#1B3267] hover:shadow-[0_5px_12px_rgba(16,34,74,0.22)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89A3D] whitespace-nowrap">
               {availabilityLabel ? "Browse Current Stays" : "View Details"}
             </Link>
             {canShare ? (
@@ -146,6 +145,7 @@ export default function ReadyStayCard({ item, compact = false }: ReadyStayCardPr
                 guestTotalCents={Math.round(item.totalPriceUsd * 100)}
                 href={`/ready-stays/${item.id}`}
                 dataEndpoint={`/api/ready-stays/${encodeURIComponent(item.id)}/share`}
+                triggerVariant="overlay"
               />
             ) : null}
           </div>

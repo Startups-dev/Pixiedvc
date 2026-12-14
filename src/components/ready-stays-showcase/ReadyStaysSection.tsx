@@ -25,7 +25,7 @@ export default function ReadyStaysSection({
   const [lead, ...rest] = items;
 
   return (
-    <section className={`mx-auto max-w-6xl px-6 py-14 ${className}`.trim()}>
+    <section className={`mx-auto min-w-0 max-w-6xl px-6 py-14 ${className}`.trim()}>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="text-xs uppercase tracking-[0.28em] text-[#0F2148]/60">ReadyStays</p>
@@ -41,15 +41,15 @@ export default function ReadyStaysSection({
       </div>
 
       {layout === "row" ? (
-        <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="mt-8 grid min-w-0 gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {items.slice(0, 3).map((item) => (
             <ReadyStayCard key={item.id} item={item} compact />
           ))}
         </div>
       ) : (
-        <div className="mt-8 grid gap-5 lg:grid-cols-[1.4fr_1fr]">
+        <div className="mt-8 grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
           <ReadyStayCard item={lead} />
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-1">
+          <div className="grid min-w-0 gap-5 sm:grid-cols-2 lg:grid-cols-1">
             {rest.slice(0, 2).map((item) => (
               <ReadyStayCard key={item.id} item={item} compact />
             ))}

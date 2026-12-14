@@ -48,6 +48,7 @@ type ReadyStayShareProps = {
   guestTotalCents: number;
   href: string;
   dataEndpoint?: string;
+  triggerVariant?: "default" | "card" | "overlay";
 };
 
 function formatUsd(cents: number) {
@@ -368,6 +369,7 @@ export default function ReadyStayShare({
   guestTotalCents,
   href,
   dataEndpoint,
+  triggerVariant = "default",
 }: ReadyStayShareProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [fallbackTarget, setFallbackTarget] = useState<ShareTarget | null>(null);
@@ -604,7 +606,11 @@ export default function ReadyStayShare({
         aria-label={`Share ${resortName} Ready Stay`}
         onClick={() => void toggleMenu()}
         disabled={loading}
-        className="inline-flex min-h-11 items-center gap-2 rounded-md border border-[#C89A3D] bg-white px-4 py-3 text-sm font-semibold text-[#10224A] transition hover:bg-[#FBFAF7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89A3D]"
+        className={triggerVariant === "card"
+          ? "inline-flex min-h-9 items-center gap-1.5 rounded-md border-0 bg-transparent px-2 py-1 text-sm font-medium text-[#10224A] shadow-none transition hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10224A]"
+          : triggerVariant === "overlay"
+            ? "inline-flex min-h-9 items-center gap-1.5 rounded-md border-0 bg-transparent px-2 py-1 text-sm font-medium text-white shadow-none drop-shadow transition hover:bg-white/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            : "inline-flex min-h-11 items-center gap-2 rounded-md border border-[#C89A3D] bg-white px-4 py-3 text-sm font-semibold text-[#10224A] transition hover:bg-[#FBFAF7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89A3D]"}
       >
         <Share2 className="h-4 w-4" aria-hidden="true" />
         Share
