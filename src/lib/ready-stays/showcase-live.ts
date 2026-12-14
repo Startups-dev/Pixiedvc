@@ -4,7 +4,6 @@ import { resolveResortImage } from "@/lib/resort-image";
 import {
   getReadyStaysShowcaseForHome,
   getReadyStaysShowcaseForResort,
-  getReadyStaysShowcaseForSearch,
 } from "@/lib/ready-stays/showcase-mock";
 import { READY_STAYS_SHOWCASE_FLAGS } from "@/lib/ready-stays/showcase-config";
 import { getReadyStayGuestTotalCents } from "@/lib/ready-stays/test-pricing";
@@ -218,10 +217,14 @@ export async function getResortReadyStaysShowcase(resortSlug: string, limit = 6)
 }
 
 export async function getSearchReadyStaysShowcase(limit = 3) {
-  if (!READY_STAYS_SHOWCASE_FLAGS.enableReadyStaysLiveData) {
-    return getReadyStaysShowcaseForSearch(limit);
-  }
+  // The public Ready Stays search page must never substitute curated/demo
+  // examples for live inventory. The shared resolver applies the same public
+  // eligibility rules used by the marketplace; keep test listings out even
+  // when they have been marked publicly visible for internal testing.
   const rows = await fetchPublicShowcaseRows("placement_search");
   if (!rows) return [];
-  return mapAndLimit(rows, limit);
+  return mapAndLimit(
+    rows.filter((row) => row.status === "active" && !row.is_test_listing),
+    limit,
+  );
 }
