@@ -6,11 +6,6 @@ import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { isAdminOrPublicReadyStayRow, isPublicReadyStayRow } from "@/lib/ready-stays/visibility";
 import type { ReadyStayVisibilityRow } from "@/lib/ready-stays/visibility";
 import ReadyStaysMarketplaceClient from "@/components/ready-stays/ReadyStaysMarketplaceClient";
-import ReadyStaysSection from "@/components/ready-stays-showcase/ReadyStaysSection";
-import {
-  READY_STAYS_SHOWCASE_FLAGS,
-} from "@/lib/ready-stays/showcase-mock";
-import { getSearchReadyStaysShowcase } from "@/lib/ready-stays/showcase-live";
 import { getReadyStayGuestTotalCents } from "@/lib/ready-stays/test-pricing";
 import {
   matchesReadyStayDates,
@@ -78,7 +73,6 @@ export default async function ReadyStaysPublicPage({
       };
 }) {
   const resolvedSearchParams = searchParams instanceof Promise ? await searchParams : searchParams;
-  const searchReadyStays = await getSearchReadyStaysShowcase(3);
   const supabase = await createSupabaseServerClient();
   const { isAdmin } = await getCurrentUserAdminState(supabase);
   const readyStaysClient = getSupabaseAdminClient() ?? supabase;
@@ -198,16 +192,6 @@ export default async function ReadyStaysPublicPage({
           holiday: undefined,
         }}
       />
-      {READY_STAYS_SHOWCASE_FLAGS.enableSearchReadyStays ? (
-        <ReadyStaysSection
-          title="Skip the wait - Book instantly"
-          subtitle="Featured opportunities selected for guests who want confirmed inventory now."
-          items={searchReadyStays}
-          layout="row"
-          className="pt-2"
-        />
-      ) : null}
-
       <section id="ready-stays-guide" className="space-y-5">
         <div className="space-y-2">
           <p className="text-xs uppercase tracking-[0.2em] text-muted">Guide</p>

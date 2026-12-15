@@ -552,7 +552,7 @@ export default function ReadyStaysMarketplaceClient({
             ) : null}
           </Card>
         ) : (
-          <div className="grid w-full min-w-0 gap-4 sm:grid-cols-2 2xl:grid-cols-3">
+          <div className="grid w-full min-w-0 gap-4 grid-cols-1 md:grid-cols-2">
             {sortedReadyStays.map((stay) => {
               const resortName = stay.resorts?.name ?? "Resort";
               const resortSlug = stay.resorts?.slug ?? null;

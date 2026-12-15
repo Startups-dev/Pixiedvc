@@ -436,4 +436,25 @@ describe("Ready Stays date filter modes", () => {
     expect(screen.getByText("Last-Minute")).toBeInTheDocument();
     vi.useRealTimers();
   });
+
+  it("uses one result column on mobile and two equal tracks when desktop width supports them", () => {
+    const stays = [
+      makeReadyStay("first", 26, "2027-01-18"),
+      makeReadyStay("second", 26, "2027-01-20"),
+      makeReadyStay("odd-final", 26, "2027-01-22"),
+    ];
+    render(
+      <ReadyStaysMarketplaceClient readyStays={stays} resorts={resorts} searchParams={{}} />,
+    );
+
+    const details = screen.getAllByRole("link", { name: "View Details" });
+    const cards = details.map((link) => link.closest(".rounded-3xl"));
+    const resultsGrid = cards[0]?.parentElement;
+
+    expect(details).toHaveLength(3);
+    expect(resultsGrid?.className).toContain("grid-cols-1");
+    expect(resultsGrid?.className).toContain("md:grid-cols-2");
+    expect(resultsGrid?.className).not.toContain("2xl:grid-cols-3");
+    expect(cards.every((card) => !card?.className.includes("col-span"))).toBe(true);
+  });
 });
