@@ -123,6 +123,14 @@ function closeShareFlow(error: unknown) {
   return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
 }
 
+function isMobileDevice() {
+  if (typeof navigator === "undefined") return false;
+  const userAgentData = navigator as Navigator & { userAgentData?: { mobile?: boolean } };
+  if (typeof userAgentData.userAgentData?.mobile === "boolean") return userAgentData.userAgentData.mobile;
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
 async function copyToClipboard(value: string) {
   if (navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(value);
@@ -432,14 +440,14 @@ export default function ReadyStayShare({
   }, [instagramChoiceOpen]);
 
   useEffect(() => {
-    if (!fallbackTarget || !preparedFile || typeof URL.createObjectURL !== "function") {
+    if ((!fallbackTarget && !continueTarget) || !preparedFile || typeof URL.createObjectURL !== "function") {
       setFallbackPreviewUrl(null);
       return;
     }
     const objectUrl = URL.createObjectURL(preparedFile);
     setFallbackPreviewUrl(objectUrl);
     return () => URL.revokeObjectURL(objectUrl);
-  }, [fallbackTarget, preparedFile]);
+  }, [fallbackTarget, continueTarget, preparedFile]);
 
   const cancelSharing = useCallback(() => {
     shareAttemptRef.current += 1;
@@ -503,8 +511,8 @@ export default function ReadyStayShare({
 
   async function shareNatively(target: Exclude<ShareTarget, "Facebook groups">, format: ShareFormat) {
     const attemptId = ++shareAttemptRef.current;
-    setContinueTarget(target);
-    setContinueFormat(format);
+    setContinueTarget(null);
+    setContinueFormat(null);
     setSharePreparing(true);
     let fresh: CurrentShareData;
     let file: File | null;
@@ -523,15 +531,18 @@ export default function ReadyStayShare({
     setMenuOpen(false);
     setCurrentData(fresh);
     setPreparedFile(file);
-    if (!file || typeof navigator.share !== "function" || !navigator.canShare?.({ files: [file] })) {
-      setContinueTarget(null);
-      setContinueFormat(null);
+    const supportsMobileFileShare = isMobileDevice()
+      && typeof navigator.share === "function"
+      && Boolean(file && navigator.canShare?.({ files: [file] }));
+    if (!file || !supportsMobileFileShare) {
       setSharePreparing(false);
       setFallbackTarget(target);
       setFallbackFormat(format);
       return;
     }
     setSharePreparing(false);
+    setContinueTarget(target);
+    setContinueFormat(format);
   }
 
   function continueNativeShare() {
@@ -561,6 +572,77 @@ export default function ReadyStayShare({
     } catch (error) {
       handleShareError(error);
     }
+  }
+
+  async function downloadPreparedImage(format: ShareFormat | null) {
+    if (!format) return;
+    try {
+      const { file } = await refreshShareData(format);
+      if (!file) throw new Error("Card download is unavailable.");
+      downloadFile(file);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Card download is unavailable.");
+    }
+  }
+
+  async function copyFreshCaptionAndLink() {
+    try {
+      const { fresh } = await refreshShareData();
+      await copyToClipboard(`${buildShareCaption(fresh)}\n${publicListingUrl(fresh.href)}`);
+      setToast("Caption copied");
+      setFallbackTarget(null);
+      setFallbackFormat(null);
+      setContinueTarget(null);
+      setContinueFormat(null);
+    } catch (error) {
+      setToast(error instanceof Error ? error.message : "Caption could not be copied");
+    }
+  }
+
+  function platformUrl(target: Exclude<ShareTarget, "Facebook groups">) {
+    return target === "Instagram" ? "https://www.instagram.com/" : "https://www.tiktok.com/";
+  }
+
+  function instructionFor(target: Exclude<ShareTarget, "Facebook groups">, format: ShareFormat | null, mobileNative: boolean) {
+    if (mobileNative) return `Choose ${target} if it appears, or download the image.`;
+    if (target === "Instagram" && format === "story") {
+      return "Download the image, transfer it to your phone, then upload it in the Instagram app.";
+    }
+    return target === "Instagram"
+      ? "Download the image, then upload it in Instagram."
+      : "Download the image, then upload it in TikTok.";
+  }
+
+  function CardActions({
+    target,
+    format,
+    mobileNative,
+  }: {
+    target: Exclude<ShareTarget, "Facebook groups">;
+    format: ShareFormat | null;
+    mobileNative: boolean;
+  }) {
+    return (
+      <>
+        <p className="mt-2 text-sm text-[#51607A]">{instructionFor(target, format, mobileNative)}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {mobileNative ? (
+            <button type="button" onClick={continueNativeShare} className="inline-flex min-h-10 items-center rounded-md bg-[#10224A] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1B3267] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89A3D]">
+              Open share menu
+            </button>
+          ) : null}
+          <button type="button" onClick={() => void downloadPreparedImage(format)} className={`inline-flex min-h-10 items-center gap-2 rounded-md px-3 py-2 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89A3D] ${mobileNative ? "border border-[#D9CDB8] text-[#10224A] hover:bg-[#FBFAF7]" : "bg-[#10224A] text-white hover:bg-[#1B3267]"}`}>
+            <Download className="h-4 w-4" />Download image
+          </button>
+          <button type="button" onClick={() => void copyFreshCaptionAndLink()} className="inline-flex min-h-10 items-center gap-2 rounded-md border border-[#D9CDB8] px-3 py-2 text-sm font-semibold text-[#10224A] hover:bg-[#FBFAF7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89A3D]">
+            <Copy className="h-4 w-4" />Copy caption + link
+          </button>
+          <a href={platformUrl(target)} target="_blank" rel="noreferrer" className="ml-auto inline-flex min-h-10 items-center px-2 text-sm font-medium text-[#53617A] underline decoration-[#C89A3D] underline-offset-4 hover:text-[#10224A] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89A3D]">
+            Open {target}
+          </a>
+        </div>
+      </>
+    );
   }
 
   function chooseInstagramFormat(format: "feed" | "story") {
@@ -678,13 +760,14 @@ export default function ReadyStayShare({
 
       {portal && continueTarget ? createPortal(
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/20 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) cancelSharing(); }}>
-          <section ref={continueRef} role="dialog" aria-modal="true" aria-busy={sharePreparing} aria-labelledby="ready-stay-share-continue-title" className="w-full max-w-xs rounded-xl border border-[#D9CDB8] bg-white p-4 text-[#10224A] shadow-xl">
+          <section ref={continueRef} role="dialog" aria-modal="true" aria-busy={sharePreparing} aria-labelledby="ready-stay-share-continue-title" className="w-full max-w-sm rounded-xl border border-[#D9CDB8] bg-white p-4 text-[#10224A] shadow-xl">
             <div className="flex items-start justify-between gap-3">
-              <h2 id="ready-stay-share-continue-title" className="text-sm font-semibold">Continue to {continueTarget}{continueTarget === "Instagram" && continueFormat ? ` · ${continueFormat === "feed" ? "Feed" : "Story"}` : ""}</h2>
+              <h2 id="ready-stay-share-continue-title" className="text-sm font-semibold">Share on {continueTarget}{continueTarget === "Instagram" && continueFormat ? ` · ${continueFormat === "feed" ? "Feed" : "Story"}` : ""}</h2>
               <button type="button" aria-label="Close sharing" onClick={cancelSharing} className="rounded p-1 text-[#53617A] hover:bg-[#F8F7F4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#C89A3D]"><X className="h-5 w-5" /></button>
             </div>
             {sharePreparing ? <p role="status" className="mt-2 text-xs text-[#53617A]">Checking listing and preparing image…</p> : null}
-            <button type="button" disabled={sharePreparing} onClick={continueNativeShare} className="mt-3 inline-flex min-h-10 items-center rounded-md bg-[#10224A] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1B3267] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89A3D] disabled:cursor-wait disabled:opacity-60">Continue sharing</button>
+            {fallbackPreviewUrl && continueFormat ? <NextImage src={fallbackPreviewUrl} alt={`${continueFormat} social card preview`} width={continueFormat === "landscape" ? 1200 : 1080} height={continueFormat === "landscape" ? 630 : continueFormat === "feed" ? 1350 : 1920} unoptimized className="mx-auto mt-3 max-h-36 w-auto max-w-full rounded-md border border-[#E6DECF] object-contain" /> : null}
+            <CardActions target={continueTarget} format={continueFormat} mobileNative />
           </section>
         </div>, portal) : null}
 
@@ -692,15 +775,21 @@ export default function ReadyStayShare({
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/20 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) { setFallbackTarget(null); setFallbackFormat(null); } }}>
           <section ref={menuRef} role="dialog" aria-modal="true" aria-labelledby="ready-stay-share-fallback-title" className="w-full max-w-sm rounded-xl border border-[#D9CDB8] bg-white p-4 text-[#10224A] shadow-xl">
             <div className="flex items-start justify-between gap-4">
-              <h2 id="ready-stay-share-fallback-title" className="text-base font-semibold">Share on {fallbackTarget}</h2>
+              <h2 id="ready-stay-share-fallback-title" className="text-base font-semibold">Share on {fallbackTarget}{fallbackTarget === "Instagram" && fallbackFormat ? ` · ${fallbackFormat === "feed" ? "Feed" : "Story"}` : ""}</h2>
               <button type="button" aria-label="Close sharing" onClick={() => { setFallbackTarget(null); setFallbackFormat(null); }} className="rounded p-1 text-[#53617A] hover:bg-[#F8F7F4] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#C89A3D]"><X className="h-5 w-5" /></button>
             </div>
             {fallbackPreviewUrl && fallbackFormat ? <NextImage src={fallbackPreviewUrl} alt={`${fallbackFormat} social card preview`} width={fallbackFormat === "landscape" ? 1200 : 1080} height={fallbackFormat === "landscape" ? 630 : fallbackFormat === "feed" ? 1350 : 1920} unoptimized className="mx-auto mt-3 max-h-44 w-auto max-w-full rounded-md border border-[#E6DECF] object-contain" /> : null}
-            <p className="mt-2 text-sm text-[#51607A]">{fallbackTarget === "Facebook groups" ? "Download the landscape card for your group post." : fallbackTarget === "Instagram" ? `Download the ${fallbackFormat === "feed" ? "Feed" : "Story"} card, then choose where to post in Instagram.` : "Download the 9:16 card, then share it in TikTok."}</p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button type="button" onClick={() => { if (!fallbackFormat) return; void refreshShareData(fallbackFormat).then(({ file }) => { if (!file) throw new Error("Card download is unavailable"); downloadFile(file); }).catch((error) => { setFallbackTarget(null); setFallbackFormat(null); setToast(error instanceof Error ? error.message : "Card download is unavailable"); }); }} className="inline-flex min-h-10 items-center gap-2 rounded-md bg-[#10224A] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1B3267] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89A3D]"><Download className="h-4 w-4" />Download social card</button>
-              <button type="button" onClick={() => void refreshShareData().then(({ fresh }) => copyToClipboard(`${buildShareCaption(fresh)}\n${publicListingUrl(fresh.href)}`)).then(() => { setToast("Caption copied"); setFallbackTarget(null); setFallbackFormat(null); }).catch((error) => { setFallbackTarget(null); setFallbackFormat(null); setToast(error instanceof Error ? error.message : "Caption could not be copied"); })} className="inline-flex min-h-10 items-center gap-2 rounded-md border border-[#D9CDB8] px-3 py-2 text-sm font-semibold text-[#10224A] hover:bg-[#FBFAF7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89A3D]"><Copy className="h-4 w-4" />Copy caption + link</button>
-            </div>
+            {fallbackTarget === "Facebook groups" ? (
+              <>
+                <p className="mt-2 text-sm text-[#51607A]">Download the landscape card for your group post.</p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <button type="button" onClick={() => { if (!fallbackFormat) return; void refreshShareData(fallbackFormat).then(({ file }) => { if (!file) throw new Error("Card download is unavailable"); downloadFile(file); }).catch((error) => { setFallbackTarget(null); setFallbackFormat(null); setToast(error instanceof Error ? error.message : "Card download is unavailable"); }); }} className="inline-flex min-h-10 items-center gap-2 rounded-md bg-[#10224A] px-3 py-2 text-sm font-semibold text-white hover:bg-[#1B3267] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89A3D]"><Download className="h-4 w-4" />Download social card</button>
+                  <button type="button" onClick={() => void refreshShareData().then(({ fresh }) => copyToClipboard(`${buildShareCaption(fresh)}\n${publicListingUrl(fresh.href)}`)).then(() => { setToast("Caption copied"); setFallbackTarget(null); setFallbackFormat(null); }).catch((error) => { setFallbackTarget(null); setFallbackFormat(null); setToast(error instanceof Error ? error.message : "Caption could not be copied"); })} className="inline-flex min-h-10 items-center gap-2 rounded-md border border-[#D9CDB8] px-3 py-2 text-sm font-semibold text-[#10224A] hover:bg-[#FBFAF7] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89A3D]"><Copy className="h-4 w-4" />Copy caption + link</button>
+                </div>
+              </>
+            ) : (
+              <CardActions target={fallbackTarget} format={fallbackFormat} mobileNative={false} />
+            )}
           </section>
         </div>, portal) : null}
       {toast ? <span role="status" className="sr-only">{toast}</span> : null}
