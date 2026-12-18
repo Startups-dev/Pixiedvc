@@ -2,7 +2,7 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import ReadyStayShare from "./ReadyStayShare";
+import ReadyStayShare, { drawSocialCard } from "./ReadyStayShare";
 
 vi.mock("next/image", async () => {
   const React = await import("react");
@@ -39,7 +39,10 @@ const canvasContext = {
   strokeRect: vi.fn(),
   roundRect: vi.fn(),
   fill: vi.fn(),
-  measureText: vi.fn((text: string) => ({ width: text.length * 10 })),
+  measureText: vi.fn(function (this: { font: string }, text: string) {
+    const fontSize = Number(this.font.match(/(\d+(?:\.\d+)?)px/)?.[1] ?? 16);
+    return { width: text.length * fontSize * 0.54 };
+  }),
   fillText: vi.fn(),
 };
 
@@ -159,5 +162,55 @@ describe("Ready Stay Instagram and TikTok handoff", () => {
     await waitFor(() => expect(anchorClick).toHaveBeenCalled());
     expect((anchorClick.mock.instances[0] as HTMLAnchorElement | undefined)?.download).toContain("story");
     expect(shareMock).not.toHaveBeenCalled();
+  });
+
+  it("flows title, room, dates, points, and price without overlap in all card formats", async () => {
+    const formats = ["landscape", "feed", "story"] as const;
+    const resortNames = ["Saratoga Springs", "Disney’s Saratoga Springs Resort & Spa"];
+
+    for (const format of formats) {
+      for (const resortName of resortNames) {
+        canvasContext.fillText.mockClear();
+        const file = await drawSocialCard({
+          resortName,
+          roomType: "Deluxe Studio · Preferred View",
+          checkIn: data.checkIn,
+          checkOut: data.checkOut,
+          dateLabel: "Jan 18, 2027 – Jan 20, 2027",
+          pointsLabel: "26 points",
+          guestTotal: "$780",
+          imageUrl: data.imageUrl,
+          url: "https://hannadvc.com/ready-stays/synthetic",
+          format,
+        });
+
+        expect(file?.type).toBe("image/png");
+        const textCalls = canvasContext.fillText.mock.calls as unknown as [string, number, number][];
+        const readyLabelIndex = textCalls.findIndex(([text]) => text === "READY STAY");
+        const roomIndex = textCalls.findIndex(([text], index) => index > readyLabelIndex && text.includes("Deluxe Studio"));
+        const dateIndex = textCalls.findIndex(([text], index) => index > roomIndex && text.includes("Jan 18, 2027"));
+        const pointsIndex = textCalls.findIndex(([text], index) => index > dateIndex && text.includes("26 points"));
+        expect(readyLabelIndex).toBeGreaterThanOrEqual(0);
+        expect(roomIndex).toBeGreaterThan(readyLabelIndex);
+        expect(dateIndex).toBeGreaterThan(roomIndex);
+        expect(pointsIndex).toBeGreaterThan(dateIndex);
+
+        const titleBaselines = textCalls.slice(readyLabelIndex + 1, roomIndex).map(([, , y]) => y);
+        const roomBaselines = textCalls.slice(roomIndex, dateIndex).map(([, , y]) => y);
+        const dateBaselines = textCalls.slice(dateIndex, pointsIndex).map(([, , y]) => y);
+        const pointsY = textCalls[pointsIndex][2];
+        expect(textCalls[roomIndex][2]).toBeGreaterThan(titleBaselines.at(-1)!);
+        expect(textCalls[dateIndex][2]).toBeGreaterThan(roomBaselines.at(-1)!);
+        expect(pointsY).toBeGreaterThan(dateBaselines.at(-1)!);
+
+        if (resortName.startsWith("Disney’s")) {
+          expect(titleBaselines.length).toBeGreaterThan(1);
+        }
+        if (format !== "landscape") {
+          const priceY = textCalls.find(([text]) => text === "USD")?.[2];
+          expect(priceY).toBeGreaterThan(pointsY);
+        }
+      }
+    }
   });
 });

@@ -149,7 +149,7 @@ async function copyToClipboard(value: string) {
   if (!copied) throw new Error("Clipboard access is unavailable.");
 }
 
-async function drawSocialCard(input: {
+export async function drawSocialCard(input: {
   resortName: string;
   roomType: string | null;
   checkIn: string;
@@ -273,7 +273,7 @@ async function drawSocialCard(input: {
   };
   const drawPublicFooter = (y: number, width: number, urlFontSize: number) => {
     context.fillStyle = "#e2bd72";
-    context.font = "600 18px Arial, sans-serif";
+    context.font = "600 20px Arial, sans-serif";
     drawWrappedText(context, PRICE_CHANGE_NOTICE, 76, y, width - 152, 26, 1);
     context.fillStyle = "rgba(255, 255, 255, 0.92)";
     context.font = `400 ${urlFontSize}px Arial, sans-serif`;
@@ -288,22 +288,26 @@ async function drawSocialCard(input: {
     context.letterSpacing = "0px";
     context.fillStyle = "#ffffff";
     context.font = "700 50px Georgia, serif";
-    drawWrappedText(context, input.resortName, 76, 256, 660, 56, 2);
-    let detailY = 320;
+    const titleY = 256;
+    const titleLineHeight = 56;
+    const titleLines = drawWrappedText(context, input.resortName, 76, titleY, 660, titleLineHeight, 3);
+    let detailY = titleY + titleLines * titleLineHeight + 12;
     if (roomType) {
       context.fillStyle = "rgba(255, 255, 255, 0.94)";
       context.font = "500 22px Arial, sans-serif";
-      drawWrappedText(context, roomType, 80, detailY, 650, 28, 1);
-      detailY += 43;
+      const roomLines = drawWrappedText(context, roomType, 80, detailY, 650, 28, 2);
+      detailY += roomLines * 28 + 16;
     }
     context.fillStyle = "rgba(255, 255, 255, 0.92)";
     context.font = "400 21px Arial, sans-serif";
-    context.fillText(stayDetails, 80, detailY);
+    const dateLines = drawWrappedText(context, stayDetails, 80, detailY, 650, 27, 2);
+    detailY += dateLines * 27 + 10;
     context.fillStyle = "#ffffff";
     context.font = "600 18px Arial, sans-serif";
-    context.fillText(input.pointsLabel, 80, detailY + 39);
+    const pointsLines = drawWrappedText(context, input.pointsLabel, 80, detailY, 650, 24, 1);
+    detailY += pointsLines * 24;
     drawPricePanel(790, 0, 314, 55, 19, true);
-    drawPublicFooter(515, canvas.width, 15);
+    drawPublicFooter(Math.max(515, detailY + 28), canvas.width, 15);
   } else if (input.format === "feed") {
     context.fillStyle = "#e2bd72";
     context.font = "600 19px Arial, sans-serif";
@@ -312,22 +316,26 @@ async function drawSocialCard(input: {
     context.letterSpacing = "0px";
     context.fillStyle = "#ffffff";
     context.font = "700 54px Georgia, serif";
-    drawWrappedText(context, input.resortName, 76, 304, 900, 60, 2);
-    let detailY = 382;
+    const titleY = 304;
+    const titleLineHeight = 64;
+    const titleLines = drawWrappedText(context, input.resortName, 76, titleY, 900, titleLineHeight, 3);
+    let detailY = titleY + titleLines * titleLineHeight + 24;
     if (roomType) {
       context.fillStyle = "rgba(255, 255, 255, 0.94)";
-      context.font = "500 25px Arial, sans-serif";
-      drawWrappedText(context, roomType, 80, detailY, 900, 32, 2);
-      detailY += 70;
+      context.font = "500 32px Arial, sans-serif";
+      const roomLines = drawWrappedText(context, roomType, 80, detailY, 900, 40, 3);
+      detailY += roomLines * 40 + 20;
     }
     context.fillStyle = "rgba(255, 255, 255, 0.94)";
-    context.font = "400 24px Arial, sans-serif";
-    context.fillText(stayDetails, 80, detailY);
+    context.font = "400 30px Arial, sans-serif";
+    const dateLines = drawWrappedText(context, stayDetails, 80, detailY, 900, 38, 2);
+    detailY += dateLines * 38 + 14;
     context.fillStyle = "#ffffff";
-    context.font = "600 20px Arial, sans-serif";
-    context.fillText(input.pointsLabel, 80, detailY + 42);
-    drawPricePanel(68, 555, 944, 76, 24);
-    drawPublicFooter(1040, canvas.width, 17);
+    context.font = "600 25px Arial, sans-serif";
+    const pointsLines = drawWrappedText(context, input.pointsLabel, 80, detailY, 900, 32, 1);
+    detailY += pointsLines * 32;
+    drawPricePanel(68, Math.max(670, detailY + 24), 944, 82, 28);
+    drawPublicFooter(1040, canvas.width, 20);
   } else {
     context.fillStyle = "#e2bd72";
     context.font = "600 20px Arial, sans-serif";
@@ -336,22 +344,26 @@ async function drawSocialCard(input: {
     context.letterSpacing = "0px";
     context.fillStyle = "#ffffff";
     context.font = "700 60px Georgia, serif";
-    drawWrappedText(context, input.resortName, 76, 454, 910, 70, 2);
-    let detailY = 535;
+    const titleY = 454;
+    const titleLineHeight = 72;
+    const titleLines = drawWrappedText(context, input.resortName, 76, titleY, 910, titleLineHeight, 3);
+    let detailY = titleY + titleLines * titleLineHeight + 24;
     if (roomType) {
       context.fillStyle = "rgba(255, 255, 255, 0.94)";
-      context.font = "500 27px Arial, sans-serif";
-      drawWrappedText(context, roomType, 80, detailY, 900, 34, 2);
-      detailY += 74;
+      context.font = "500 35px Arial, sans-serif";
+      const roomLines = drawWrappedText(context, roomType, 80, detailY, 900, 45, 3);
+      detailY += roomLines * 45 + 20;
     }
     context.fillStyle = "rgba(255, 255, 255, 0.94)";
-    context.font = "400 26px Arial, sans-serif";
-    context.fillText(stayDetails, 80, detailY);
+    context.font = "400 33px Arial, sans-serif";
+    const dateLines = drawWrappedText(context, stayDetails, 80, detailY, 900, 41, 2);
+    detailY += dateLines * 41 + 15;
     context.fillStyle = "#ffffff";
-    context.font = "600 22px Arial, sans-serif";
-    context.fillText(input.pointsLabel, 80, detailY + 46);
-    drawPricePanel(78, 750, 924, 88, 28);
-    drawPublicFooter(1480, canvas.width, 19);
+    context.font = "600 28px Arial, sans-serif";
+    const pointsLines = drawWrappedText(context, input.pointsLabel, 80, detailY, 900, 36, 1);
+    detailY += pointsLines * 36;
+    drawPricePanel(78, Math.max(900, detailY + 28), 924, 94, 32);
+    drawPublicFooter(1480, canvas.width, 22);
   }
 
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
