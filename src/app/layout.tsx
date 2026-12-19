@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Suspense } from "react";
 import {
   Inter,
@@ -30,7 +30,6 @@ export const metadata: Metadata = {
   title: "HannaDVC • Disney Magic Meets Boutique Tech",
   description:
     "Plan enchanted Disney Vacation Club getaways with luxe UX, points intelligence, and concierge storytelling.",
-  themeColor: "#0F2148",
   icons: {
     icon: [
       { url: "/favicon.ico" },
@@ -60,6 +59,10 @@ export const metadata: Metadata = {
       "Discover resorts, optimize points, and craft storybook itineraries with the HannaDVC planning studio.",
     images: ["/images/hannadvc-og.png"],
   },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#0F2148",
 };
 
 export default function RootLayout({

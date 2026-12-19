@@ -27,6 +27,7 @@ const PUBLIC_PAGES = [
   "/guests/rent-dvc-points",
   "/how-it-works",
   "/last-minute-deals",
+  "/manual",
   "/our-approach",
   "/our-story",
   "/owner-first-protection",
