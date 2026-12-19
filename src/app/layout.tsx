@@ -25,11 +25,14 @@ const geistMono = Geist_Mono({
   display: "swap",
 });
 
+const SITE_TITLE = "HannaDVC | Disney Vacation Club Rentals";
+const SITE_DESCRIPTION =
+  "Explore Disney Vacation Club villa rentals and Ready Stays with HannaDVC, with personal support to help you find your next Disney stay.";
+
 export const metadata: Metadata = {
   metadataBase: new URL("https://hannadvc.com"),
-  title: "HannaDVC • Disney Magic Meets Boutique Tech",
-  description:
-    "Plan enchanted Disney Vacation Club getaways with luxe UX, points intelligence, and concierge storytelling.",
+  title: SITE_TITLE,
+  description: SITE_DESCRIPTION,
   icons: {
     icon: [
       { url: "/favicon.ico" },
@@ -39,9 +42,8 @@ export const metadata: Metadata = {
     apple: [{ url: "/apple-icon.png", sizes: "180x180" }],
   },
   openGraph: {
-    title: "HannaDVC • Disney Magic Meets Boutique Tech",
-    description:
-      "Discover resorts, optimize points, and craft storybook itineraries with the HannaDVC planning studio.",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
     type: "website",
     images: [
       {
@@ -54,9 +56,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: "summary_large_image",
-    title: "HannaDVC • Disney Magic Meets Boutique Tech",
-    description:
-      "Discover resorts, optimize points, and craft storybook itineraries with the HannaDVC planning studio.",
+    title: SITE_TITLE,
+    description: SITE_DESCRIPTION,
     images: ["/images/hannadvc-og.png"],
   },
 };
