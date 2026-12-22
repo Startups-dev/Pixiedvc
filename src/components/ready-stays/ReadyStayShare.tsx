@@ -397,7 +397,15 @@ export default function ReadyStayShare({
     setLoading(true);
     try {
       const endpoint = dataEndpoint ?? `/api/owner/ready-stays/${encodeURIComponent(id)}/share`;
-      const response = await fetch(endpoint, { cache: "no-store", credentials: "same-origin" });
+      const shareEndpoint = new URL(endpoint, window.location.origin);
+      // A visitor may preserve and re-share an affiliate link that is explicit
+      // in this page URL. Historical attribution cookies are never used to pick
+      // whose link appears in shared content.
+      if (endpoint.startsWith("/api/ready-stays/")) {
+        const explicitRef = new URLSearchParams(window.location.search).get("ref")?.trim();
+        if (explicitRef) shareEndpoint.searchParams.set("ref", explicitRef);
+      }
+      const response = await fetch(`${shareEndpoint.pathname}${shareEndpoint.search}`, { cache: "no-store", credentials: "same-origin" });
       const value = await response.json() as CurrentShareData & { error?: string };
       if (!response.ok) throw new Error(value.error || "This Ready Stay is no longer available to share.");
       const absoluteUrl = publicListingUrl(value.href);

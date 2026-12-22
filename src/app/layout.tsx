@@ -9,7 +9,6 @@ import Header from "@/components/header";
 import SiteShell from "@/components/layout/SiteShell";
 import AffiliateTracker from "@/components/affiliate/AffiliateTracker";
 import VisitorTracker from "@/components/analytics/VisitorTracker";
-import ReferralCapture from "@/components/referral/ReferralCapture";
 import RecoveryRedirect from "@/components/auth/RecoveryRedirect";
 
 const inter = Inter({
@@ -91,7 +90,6 @@ export default function RootLayout({
           <VisitorTracker />
         </Suspense>
         <Suspense fallback={null}>
-          <ReferralCapture />
         </Suspense>
         <Suspense fallback={null}>
           <RecoveryRedirect />

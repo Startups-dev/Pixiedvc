@@ -73,6 +73,78 @@ export async function POST(request: Request) {
     console.info("[stripe/webhook] event", { type: event.type, id: event.id });
   }
 
+  if (["charge.refunded", "charge.dispute.created", "charge.dispute.closed"].includes(event.type)) {
+    const object = event.data.object;
+    let metadataBookingId = object.metadata?.booking_request_id ?? object.metadata?.booking_id ?? null;
+    const paymentIntent = object.payment_intent ?? null;
+    // Charge events do not reliably carry PaymentIntent metadata. Checkout
+    // writes the booking reference onto the PaymentIntent, so resolve it when
+    // the charge itself has no booking reference.
+    if (!metadataBookingId && paymentIntent && process.env.STRIPE_SECRET_KEY) {
+      try {
+        const paymentIntentResponse = await fetch(`https://api.stripe.com/v1/payment_intents/${encodeURIComponent(paymentIntent)}`, {
+          headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}` },
+        });
+        if (paymentIntentResponse.ok) {
+          const paymentIntentData = await paymentIntentResponse.json() as { metadata?: Record<string, string | null | undefined> };
+          metadataBookingId = paymentIntentData.metadata?.booking_request_id ?? paymentIntentData.metadata?.booking_id ?? null;
+        }
+      } catch (error) {
+        console.warn("[stripe/webhook] payment intent metadata lookup failed", {
+          event_id: event.id,
+          payment_intent_id: paymentIntent,
+          message: error instanceof Error ? error.message : "unknown_error",
+        });
+      }
+    }
+    let bookingId = metadataBookingId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(metadataBookingId)
+      ? metadataBookingId
+      : null;
+    const supabase = getSupabaseAdminClient();
+    if (!supabase) return NextResponse.json({ error: "Payment records are unavailable." }, { status: 500 });
+
+    const providerObjectId = object.id ?? null;
+    if (!bookingId && (paymentIntent || providerObjectId)) {
+      const { data: transaction } = await supabase.from("transactions")
+        .select("booking_request_id")
+        .eq("processor", "stripe")
+        .in("processor_ref", [paymentIntent, providerObjectId].filter((value): value is string => Boolean(value)))
+        .not("booking_request_id", "is", null)
+        .limit(1)
+        .maybeSingle();
+      bookingId = transaction?.booking_request_id ?? null;
+    }
+
+    let conversionId: string | null = null;
+    if (bookingId) {
+      const { data: conversion, error: conversionLookupError } = await supabase.from("affiliate_conversions")
+        .select("id, review_required")
+        .eq("booking_request_id", bookingId)
+        .maybeSingle();
+      if (conversionLookupError) return NextResponse.json({ error: "Affiliate review record lookup failed." }, { status: 500 });
+      conversionId = conversion?.id ?? null;
+      if (conversionId && !conversion?.review_required) {
+        const { error: reviewError } = await supabase.from("affiliate_conversions")
+          .update({ review_required: true, review_reason: event.type === "charge.refunded" ? "stripe_refund_requires_manual_review" : "stripe_dispute_requires_manual_review" })
+          .eq("id", conversionId);
+        if (reviewError) return NextResponse.json({ error: "Affiliate review flag could not be saved." }, { status: 500 });
+      }
+    }
+
+    const { error: eventError } = await supabase.from("affiliate_conversion_events").upsert({
+      provider: "stripe",
+      provider_event_id: event.id,
+      provider_object_id: providerObjectId,
+      booking_request_id: bookingId,
+      affiliate_conversion_id: conversionId,
+      event_type: event.type,
+      review_reason: bookingId ? "manual_review_required_no_automatic_reversal_policy" : "booking_attribution_not_resolved",
+    }, { onConflict: "provider_event_id", ignoreDuplicates: true });
+    if (eventError) return NextResponse.json({ error: "Payment review event could not be recorded." }, { status: 500 });
+    if (!bookingId) console.warn("[stripe/webhook] refund/dispute could not be linked to a booking", { event_id: event.id, event_type: event.type });
+    return NextResponse.json({ received: true, reviewRequired: true, linked: Boolean(bookingId) });
+  }
+
   if (event.type === "checkout.session.completed") {
     const session = event.data.object;
     const bookingId =
@@ -159,7 +231,7 @@ export async function POST(request: Request) {
 
           const { data: existingBookingForIdempotency, error: existingBookingError } = await supabase
             .from("booking_requests")
-            .select("id, payment_status, booking_package_emailed_at")
+            .select("id, payment_status, status, owner_transfer_confirmed_at, booking_package_emailed_at")
             .eq("id", bookingId)
             .maybeSingle();
 
@@ -186,6 +258,14 @@ export async function POST(request: Request) {
           }
 
           if (existingBookingForIdempotency.payment_status === "paid") {
+            // Re-run the idempotent eligibility evaluator on webhook retries.
+            // This recovers a conversion skipped while a Ready Stay transfer or
+            // matched-stay confirmation was still pending.
+            await ensureAffiliateConversionForBooking({
+              bookingRequestId: bookingId,
+              source: "stripe_full_payment",
+              client: supabase,
+            });
             return NextResponse.json(
               { received: true, alreadyProcessed: true, bookingRequestId: bookingId },
               { status: 200 },
@@ -220,7 +300,9 @@ export async function POST(request: Request) {
             .update({
               payment_status: "paid",
               paid_at: nowIso,
-              status: "paid_waiting_owner_transfer",
+              status: existingBookingForIdempotency.status === "transferred" || existingBookingForIdempotency.owner_transfer_confirmed_at
+                ? "transferred"
+                : "paid_waiting_owner_transfer",
               updated_at: nowIso,
             })
             .eq("id", bookingId)
@@ -416,7 +498,7 @@ export async function POST(request: Request) {
                       ownerRecord?.full_legal_name ??
                       ownerRecord?.display_name ??
                       "Owner",
-                    resortName: readyStayForEmail.resorts?.name ?? null,
+                    resortName: readyStayForEmail.resorts?.[0]?.name ?? null,
                     roomType: readyStayForEmail.room_type ?? bookingForEmail.primary_room ?? null,
                     checkIn: readyStayForEmail.check_in ?? bookingForEmail.check_in ?? null,
                     checkOut: readyStayForEmail.check_out ?? bookingForEmail.check_out ?? null,

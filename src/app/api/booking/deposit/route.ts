@@ -78,6 +78,9 @@ async function createStripeCheckoutSession(payload: DepositRequest) {
   params.append("metadata[booking_request_id]", bookingId);
   params.append("metadata[booking_id]", bookingId);
   params.append("metadata[payment_type]", "deposit");
+  params.append("payment_intent_data[metadata][booking_request_id]", bookingId);
+  params.append("payment_intent_data[metadata][booking_id]", bookingId);
+  params.append("payment_intent_data[metadata][payment_type]", "deposit");
 
   const response = await fetch("https://api.stripe.com/v1/checkout/sessions", {
     method: "POST",

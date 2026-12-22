@@ -235,6 +235,21 @@ export default async function AffiliateDashboardPage() {
     getAffiliatePayoutSummary(affiliate.id),
     getAffiliatePayoutHistory(affiliate.id),
   ]);
+  const { data: conversionRows, error: conversionsError } = await supabase
+    .from("affiliate_conversions")
+    .select("id, booking_request_id, status, booking_amount_usd, commission_rate, commission_amount_usd, conversion_source, confirmed_event, review_required, review_reason, created_at, booking_requests(check_in, check_out)")
+    .eq("affiliate_id", affiliate.id)
+    .order("created_at", { ascending: false })
+    .limit(100);
+  const conversions = (conversionRows ?? []) as unknown as Array<{
+    id: string; booking_request_id: string; status: string | null; booking_amount_usd: number | string | null;
+    commission_rate: number | string | null; commission_amount_usd: number | string | null;
+    conversion_source: string | null; confirmed_event: string | null; review_required?: boolean | null;
+    review_reason?: string | null; created_at: string; booking_requests?: { check_in?: string | null; check_out?: string | null } | null;
+  }>;
+  const pendingConversionSubtotal = conversions
+    .filter((row) => row.status === "pending" && !row.review_required && row.commission_amount_usd != null)
+    .reduce((sum, row) => sum + Number(row.commission_amount_usd), 0);
   const referralLink = buildAffiliateReferralUrl(getReferralBaseUrl(), affiliate.slug);
   const recentPayouts = payouts.slice(0, 6).reverse();
   const payoutAverage =
@@ -273,6 +288,7 @@ export default async function AffiliateDashboardPage() {
             <SidebarLink href="#reservations" icon={<CalendarCheck className="h-4 w-4" aria-hidden="true" />} label="Reservations" />
             <SidebarLink href="#commissions" icon={<BadgeDollarSign className="h-4 w-4" aria-hidden="true" />} label="Commissions" />
             <SidebarLink href="#payout-history" icon={<Wallet className="h-4 w-4" aria-hidden="true" />} label="Payouts" />
+            <SidebarLink href="/affiliate/ready-stays" icon={<CalendarDays className="h-4 w-4" aria-hidden="true" />} label="Ready Stays" />
             <SidebarLink href="/affiliate/resources" icon={<Megaphone className="h-4 w-4" aria-hidden="true" />} label="Marketing Tools" />
             <SidebarLink href="/affiliate/guides" icon={<BookOpen className="h-4 w-4" aria-hidden="true" />} label="Resources" />
             <SidebarLink href="#settings" icon={<Settings className="h-4 w-4" aria-hidden="true" />} label="Settings" />
@@ -304,6 +320,7 @@ export default async function AffiliateDashboardPage() {
               >
                 <Menu className="h-5 w-5" aria-hidden="true" />
               </button>
+              <Link href="/affiliate/ready-stays" className="text-sm font-semibold text-[#10224A] lg:hidden">Ready Stays</Link>
               <Link href="/" className="font-display text-2xl tracking-[-0.03em] text-[#10224A] lg:hidden">
                 Hanna<span className="text-[#C7A64E]">DVC</span>
               </Link>
@@ -367,9 +384,9 @@ export default async function AffiliateDashboardPage() {
           />
           <DashboardMetricCard
             icon={<Hourglass aria-hidden="true" />}
-            label="Pending Commissions"
+            label="Scheduled Payouts"
             value={formatCurrency(summary.pendingOwed)}
-            hint="From scheduled commissions"
+            hint="Payout items scheduled for payment"
           />
           <DashboardMetricCard
             icon={<BriefcaseBusiness aria-hidden="true" />}
@@ -457,7 +474,49 @@ export default async function AffiliateDashboardPage() {
           </section>
         </section>
 
-        <section id="commissions" className="grid gap-6 lg:grid-cols-2">
+        <section id="commissions" className="space-y-6">
+          <section className={dashboardCard}>
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className={dashboardSectionHeading}>Booking commissions</h2>
+                <p className="mt-2 text-sm leading-6 text-[#58657A]">Eligible activity from Ready Stays and matched stays, before manual payout review.</p>
+              </div>
+              <p className="text-sm text-[#58657A]">Pending eligible subtotal: <strong className="text-[#10224A]">{formatCurrency(pendingConversionSubtotal)}</strong></p>
+            </div>
+            <p className="mt-2 text-xs leading-5 text-[#7A8494]">Pending, approved, paid, and voided are conversion states. Payout history is shown separately below and is not added to this subtotal.</p>
+            {conversionsError ? (
+              <p role="alert" className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">Commission activity is temporarily unavailable.</p>
+            ) : conversions.length === 0 ? (
+              <p className="mt-5 rounded-xl border border-[#ECECE8] bg-[#FAFAF8] p-5 text-sm text-[#58657A]">No attributed booking conversions yet.</p>
+            ) : (
+              <ul className="mt-5 divide-y divide-[#ECECE8] rounded-xl border border-[#ECECE8]">
+                {conversions.map((row) => {
+                  const bookingType = row.confirmed_event?.startsWith("ready_stay") || row.conversion_source?.startsWith("ready_stay") ? "Ready Stay" : "Matched stay";
+                  const status = row.review_required && row.status !== "paid" && row.status !== "void" ? "Review required" : formatLabel(row.status);
+                  const booking = row.booking_requests;
+                  const stayDates = booking?.check_in && booking?.check_out ? `${booking.check_in} – ${booking.check_out}` : "Reservation dates unavailable";
+                  const amount = row.review_required && row.status !== "paid" && row.status !== "void"
+                    ? "Under review"
+                    : row.commission_amount_usd == null ? "Unavailable" : formatCurrency(Number(row.commission_amount_usd));
+                  return (
+                    <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-5">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-[#10224A]">{bookingType} · {stayDates}</p>
+                        <p className="mt-1 text-xs text-[#7A8494]">Reference {row.booking_request_id.slice(0, 8).toUpperCase()} · {row.confirmed_event ? formatLabel(row.confirmed_event) : "Eligibility confirmed"}</p>
+                        {row.review_required && row.review_reason ? <p className="mt-1 text-xs font-medium text-amber-800">Financial details are being reviewed.</p> : null}
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <strong className="text-sm text-[#10224A]">{amount}</strong>
+                        <span className={`inline-flex rounded-full px-3 py-1 text-xs font-semibold ${row.review_required && row.status !== "paid" && row.status !== "void" ? "border border-amber-200 bg-amber-50 text-amber-800" : statusChip(row.status ?? "pending")}`}>{status}</span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+
+          <section className="grid gap-6 lg:grid-cols-2">
           <section className={`${dashboardCard} min-h-[320px]`}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
@@ -549,6 +608,7 @@ export default async function AffiliateDashboardPage() {
                 </div>
               ))}
             </div>
+          </section>
           </section>
         </section>
 

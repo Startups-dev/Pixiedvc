@@ -40,11 +40,31 @@ export async function PATCH(request: Request) {
     );
   }
 
+  const { data: existing, error: existingError } = await client.from("affiliate_conversions")
+    .select("id, booking_amount_usd, review_required, calculation_basis")
+    .eq("id", id)
+    .maybeSingle();
+  if (existingError || !existing) return NextResponse.json({ error: "Conversion not found." }, { status: 404 });
+  const normalizedNotes = typeof review_notes === "string" && review_notes.trim() ? review_notes.trim() : null;
+  const enteredServiceRevenue = booking_amount_usd == null || booking_amount_usd === "" ? null : Number(booking_amount_usd);
+  if (enteredServiceRevenue != null && (!Number.isFinite(enteredServiceRevenue) || enteredServiceRevenue < 0)) {
+    return NextResponse.json({ error: "Enter a valid non-negative service-revenue amount." }, { status: 400 });
+  }
+  const financialAmountChanged = enteredServiceRevenue != null && enteredServiceRevenue !== Number(existing.booking_amount_usd ?? NaN);
+  if (financialAmountChanged && !normalizedNotes) {
+    return NextResponse.json({ error: "Add review notes when changing the commission basis amount." }, { status: 400 });
+  }
+  if (status === "approved" && existing.review_required && (enteredServiceRevenue == null || !normalizedNotes)) {
+    return NextResponse.json({ error: "A reviewed service-revenue amount and review notes are required before approval." }, { status: 409 });
+  }
+
   const nowIso = new Date().toISOString();
-  const update: Record<string, unknown> = {
-    booking_amount_usd: booking_amount_usd ?? null,
-    updated_at: nowIso,
-  };
+  const update: Record<string, unknown> = { updated_at: nowIso };
+  if (enteredServiceRevenue != null) update.booking_amount_usd = enteredServiceRevenue;
+  if (financialAmountChanged && existing.calculation_basis) {
+    update.service_revenue_cents = Math.round(enteredServiceRevenue! * 100);
+    update.calculation_basis = "admin_reviewed_service_revenue";
+  }
 
   if (status) {
     update.status = status;
@@ -53,7 +73,13 @@ export async function PATCH(request: Request) {
   if (status === "approved") {
     update.reviewed_by = user.id;
     update.reviewed_at = nowIso;
-    update.review_notes = typeof review_notes === "string" && review_notes.trim() ? review_notes.trim() : null;
+    update.review_notes = normalizedNotes;
+    if (existing.review_required) {
+      update.review_required = false;
+      update.review_reason = null;
+      update.calculation_basis = "admin_reviewed_service_revenue";
+      update.service_revenue_cents = Math.round((enteredServiceRevenue ?? 0) * 100);
+    }
   }
 
   if (status === "void") {

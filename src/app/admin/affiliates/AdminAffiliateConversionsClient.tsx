@@ -16,6 +16,14 @@ export type AffiliateConversionRow = {
   voided_by: string | null;
   voided_at: string | null;
   void_reason: string | null;
+  service_revenue_cents?: number | null;
+  guest_accommodation_cents?: number | null;
+  owner_payout_cents?: number | null;
+  calculation_basis?: string | null;
+  guest_amount_source?: string | null;
+  owner_payout_source?: string | null;
+  review_required?: boolean | null;
+  review_reason?: string | null;
   affiliate: { display_name: string } | null;
 };
 
@@ -101,7 +109,7 @@ function ConversionRow({
 }) {
   const [status, setStatus] = useState(conversion.status);
   const [bookingAmount, setBookingAmount] = useState(
-    conversion.booking_amount_usd ? String(conversion.booking_amount_usd) : "",
+    conversion.review_required ? "" : conversion.booking_amount_usd != null ? String(conversion.booking_amount_usd) : "",
   );
   const [reviewNotes, setReviewNotes] = useState(conversion.review_notes ?? "");
   const [voidReason, setVoidReason] = useState(conversion.void_reason ?? "");
@@ -119,6 +127,13 @@ function ConversionRow({
           <p className="text-xs text-[#8e8ea0]">
             Commission {Math.round(conversion.commission_rate * 100)}%
           </p>
+          {conversion.calculation_basis ? (
+            <p className="mt-2 text-xs text-[#b4b4b4]">
+              Service revenue: {conversion.service_revenue_cents == null ? "Unavailable" : formatCurrency(conversion.service_revenue_cents / 100)} = guest {conversion.guest_accommodation_cents == null ? "Unavailable" : formatCurrency(conversion.guest_accommodation_cents / 100)} − locked owner payout {conversion.owner_payout_cents == null ? "Unavailable" : formatCurrency(conversion.owner_payout_cents / 100)}
+            </p>
+          ) : null}
+          {conversion.review_required ? <p className="mt-1 text-xs font-semibold text-amber-300">Needs review: {conversion.review_reason ?? "financial basis unavailable"}</p> : null}
+          {conversion.guest_amount_source || conversion.owner_payout_source ? <p className="mt-1 text-[11px] text-[#8e8ea0]">Sources: {conversion.guest_amount_source ?? "guest amount unavailable"}; {conversion.owner_payout_source ?? "owner payout unavailable"}</p> : null}
           {conversion.reviewed_at ? (
             <p className="text-xs text-[#8e8ea0]">
               Reviewed {new Date(conversion.reviewed_at).toLocaleString()} by {conversion.reviewed_by ?? "admin"}
@@ -137,7 +152,7 @@ function ConversionRow({
 
       <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
         <label className="flex flex-col gap-1 text-xs uppercase tracking-[0.2em] text-[#8e8ea0]">
-          Booking amount (USD)
+          {conversion.review_required ? "Verified service revenue (USD)" : conversion.calculation_basis ? "Service revenue basis (USD)" : "Legacy amount (USD) — basis not recorded"}
           <input
             value={bookingAmount}
             onChange={(event) => setBookingAmount(event.target.value)}
@@ -192,7 +207,7 @@ function ConversionRow({
 
       {conversion.commission_amount_usd ? (
         <p className="mt-2 text-xs text-[#8e8ea0]">
-          Current commission: {formatCurrency(Number(conversion.commission_amount_usd))}
+          {conversion.review_required ? "Recorded commission on hold pending review: " : "Current commission: "}{formatCurrency(Number(conversion.commission_amount_usd))}
         </p>
       ) : null}
     </div>

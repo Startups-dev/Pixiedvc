@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 
 import { Button, Card } from "@pixiedvc/design-system";
@@ -213,6 +214,7 @@ export default function ReadyStaysMarketplaceClient({
   resorts: ResortOption[];
   searchParams: SearchParams;
 }) {
+  const explicitReferral = useSearchParams().get("ref");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [resortQuery, setResortQuery] = useState(() => {
     const match = resorts.find((resort) => resort.id === searchParams.resort);
@@ -279,6 +281,7 @@ export default function ReadyStaysMarketplaceClient({
   const renderFilters = (variant: "sidebar" | "drawer") => (
     <Card className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
       <form method="get" className="space-y-5">
+        {explicitReferral ? <input type="hidden" name="ref" value={explicitReferral} /> : null}
         <input type="hidden" name="resort" value={resortId} />
         <input type="hidden" name="sort" value={sort} />
         <input type="hidden" name="dateMode" value={dateMode} />
@@ -633,7 +636,7 @@ export default function ReadyStaysMarketplaceClient({
                         fullWidth
                         className="!h-11 !min-h-11 !rounded-xl !px-4 !py-0 text-sm !font-semibold normal-case tracking-normal !shadow-[0_3px_10px_rgba(30,47,92,0.18)] hover:!shadow-[0_5px_12px_rgba(30,47,92,0.2)]"
                       >
-                        <Link href={`/ready-stays/${stay.id}`} className="!text-white whitespace-nowrap">
+                        <Link href={`/ready-stays/${stay.id}${explicitReferral ? `?ref=${encodeURIComponent(explicitReferral)}` : ""}`} className="!text-white whitespace-nowrap">
                           View Details
                         </Link>
                       </Button>

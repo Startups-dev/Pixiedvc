@@ -7,6 +7,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { readAffiliateCookies } from "@/lib/affiliate-cookies";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { supabaseServer } from "@/lib/supabase-server";
+import { resolveFirstTouchReferral } from "@/lib/affiliate-referral-policy";
 
 export type BookingAttributionSource =
   | "stay_builder"
@@ -201,7 +202,9 @@ export async function attachBookingAttribution(bookingRequestId: string, options
   const client = await getWriterClient(options.client);
   const cookieStore = options.cookieStore ?? (await cookies());
   const cookieAttribution = readAffiliateCookies(cookieStore);
-  const referralCode = normalizeText(options.referralCode, 128) ?? cookieAttribution?.affiliateRef ?? null;
+  // The first-touch cookie is the attribution authority. A later client field
+  // may only supply a referral when no accepted first-touch cookie exists.
+  const referralCode = resolveFirstTouchReferral(cookieAttribution?.affiliateRef, normalizeText(options.referralCode, 128));
 
   if (!referralCode) return { attached: false, reason: "no_referral" as const };
 

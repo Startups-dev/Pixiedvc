@@ -5,6 +5,7 @@ import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { isPublicReadyStayRow } from "@/lib/ready-stays/visibility";
 import { resolveReadyStayEffectiveStatus } from "@/lib/ready-stays/effective-status";
 import { resolveResortImage } from "@/lib/resort-image";
+import { buildAffiliateReferralPath } from "@/lib/affiliate-referrals";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,7 @@ function json(body: Record<string, unknown>, status = 200) {
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> | { id: string } },
 ) {
   const { id } = await context.params;
@@ -79,6 +80,15 @@ export async function GET(
 
   const resorts = Array.isArray(stay.resorts) ? stay.resorts[0] : stay.resorts;
   const resortImage = resolveResortImage({ resortCode: resorts?.calculator_code, resortSlug: resorts?.slug, imageIndex: 1 });
+  let referralSlug = new URL(request.url).searchParams.get("ref")?.trim() ?? "";
+  const { data: ownAffiliate } = await db.from("affiliates").select("slug, status")
+    .eq("auth_user_id", user.id).eq("status", "active").maybeSingle();
+  if (ownAffiliate?.slug) referralSlug = ownAffiliate.slug;
+  let shareHref = `/ready-stays/${stay.id}`;
+  if (referralSlug) {
+    const { data: resolved } = await db.rpc("resolve_affiliate", { slug_or_code: referralSlug });
+    if (Array.isArray(resolved) && resolved[0]?.affiliate_id) shareHref = buildAffiliateReferralPath(referralSlug, `/ready-stays/${stay.id}`);
+  }
   return json({
     id: stay.id,
     resortName: resorts?.name ?? "Disney Vacation Club resort",
@@ -89,6 +99,6 @@ export async function GET(
     guestPricePerPointCents,
     guestTotalCents,
     imageUrl: resortImage.url,
-    href: `/ready-stays/${stay.id}`,
+    href: shareHref,
   });
 }

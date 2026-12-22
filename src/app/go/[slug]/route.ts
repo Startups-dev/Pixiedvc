@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { createRouteHandlerClient } from "@supabase/auth-helpers-nextjs";
 import { getAppBaseUrl } from "@/lib/app-url";
+import { AFFILIATE_COOKIE, AFFILIATE_COOKIE_MAX_AGE } from "@/lib/affiliate-cookies";
 
 const PRODUCTION_REFERRAL_DESTINATION_ORIGIN = "https://pixiedvc.com";
 
@@ -35,9 +36,21 @@ export async function GET(
 
   const url = new URL(request.url);
   const rawTo = url.searchParams.get("to") ?? "/";
-  const landingPath = rawTo.startsWith("/") ? rawTo : "/";
+  const landingPath = rawTo.startsWith("/") && !rawTo.startsWith("//") && !rawTo.includes("\\") ? rawTo : "/";
 
-  const destination = new URL(landingPath, getReferralDestinationOrigin(request));
+  const destinationOrigin = getReferralDestinationOrigin(request);
+  const destination = new URL(landingPath, destinationOrigin);
+  if (destination.origin !== new URL(destinationOrigin).origin) destination.pathname = "/";
   destination.searchParams.set("ref", decodedSlug);
-  return NextResponse.redirect(destination);
+  const response = NextResponse.redirect(destination);
+  if (!request.cookies.has(AFFILIATE_COOKIE)) {
+    response.cookies.set(AFFILIATE_COOKIE, decodedSlug, {
+      path: "/",
+      maxAge: AFFILIATE_COOKIE_MAX_AGE,
+      httpOnly: true,
+      sameSite: "lax",
+      secure: process.env.NODE_ENV === "production",
+    });
+  }
+  return response;
 }

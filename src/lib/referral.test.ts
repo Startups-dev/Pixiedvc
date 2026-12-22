@@ -1,3 +1,5 @@
+import { beforeEach, describe, expect, it } from "vitest";
+
 import {
   appendRefToUrl,
   getReferral,
@@ -7,16 +9,28 @@ import {
 } from "@/lib/referral";
 
 function clearReferralCookies() {
+  document.cookie = "px_aff=; max-age=0; path=/";
+  document.cookie = "px_aff_click=; max-age=0; path=/";
   document.cookie = "pixiedvc_ref=; max-age=0; path=/";
   document.cookie = "pixiedvc_ref_set_at=; max-age=0; path=/";
   document.cookie = "pixiedvc_ref_landing=; max-age=0; path=/";
+  try { window.localStorage.removeItem("px_aff_meta"); } catch { /* unavailable in test browser */ }
 }
 
-describe("referral utilities", () => {
-  beforeEach(() => {
-    clearReferralCookies();
+beforeEach(() => {
+  const values = new Map<string, string>();
+  Object.defineProperty(window, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    },
   });
+  clearReferralCookies();
+});
 
+describe("referral utilities", () => {
   it("validates referral strings", () => {
     expect(isValidReferral("abc123")).toBe(true);
     expect(isValidReferral("aff_01")).toBe(true);

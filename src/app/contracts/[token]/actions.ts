@@ -299,8 +299,12 @@ export async function acceptContractAction(_: { error?: string | null }, formDat
     params.append('metadata[booking_request_id]', latestContract.booking_request_id);
     params.append('metadata[payment_type]', isReadyStay ? 'full' : 'booking');
     params.append('metadata[contract_id]', String(latestContract.id));
+    params.append('payment_intent_data[metadata][booking_request_id]', latestContract.booking_request_id);
+    params.append('payment_intent_data[metadata][payment_type]', isReadyStay ? 'full' : 'booking');
+    params.append('payment_intent_data[metadata][contract_id]', String(latestContract.id));
     if (isReadyStay && readyStayIdForMetadata) {
       params.append('metadata[ready_stay_id]', readyStayIdForMetadata);
+      params.append('payment_intent_data[metadata][ready_stay_id]', readyStayIdForMetadata);
     }
 
     const response = await fetch('https://api.stripe.com/v1/checkout/sessions', {
