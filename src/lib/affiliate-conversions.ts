@@ -41,6 +41,7 @@ type EnsureAffiliateConversionResult =
   | {
       created: false;
       eligible: false;
+      conversionId?: string;
       reason: string;
     };
 
@@ -53,9 +54,6 @@ type BookingRow = {
   visitor_session_id?: string | null;
   visitor_id?: string | null;
   referral_code?: string | null;
-  guest_total_cents_final?: number | null;
-  guest_total_cents?: number | null;
-  deposit_currency?: string | null;
   deposit_due?: number | null;
   deposit_paid?: number | null;
   status?: string | null;
@@ -117,21 +115,57 @@ function normalizeStatus(value: string | null | undefined) {
   return (value ?? '').trim().toLowerCase();
 }
 
-function selectGuestAccommodationAmount(booking: BookingRow) {
-  const finalCents = asNumber(booking.guest_total_cents_final);
-  if (finalCents != null && Number.isSafeInteger(finalCents) && finalCents >= 0) {
-    return { cents: finalCents, source: 'guest_total_cents_final' };
+async function getAcceptedContractGuestAmount(client: SupabaseClient, bookingRequestId: string) {
+  const { data, error } = await client.from('contracts')
+    .select('snapshot, guest_accepted_at')
+    .eq('booking_request_id', bookingRequestId)
+    .not('guest_accepted_at', 'is', null)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) return { cents: null, currency: null, source: null, reason: 'accepted_contract_lookup_failed' };
+  if (!data?.guest_accepted_at) return { cents: null, currency: null, source: null, reason: 'accepted_contract_missing' };
+  const snapshot = data.snapshot as { summary?: { totalPayableByGuestCents?: unknown; currency?: unknown } } | null;
+  const cents = asNumber(snapshot?.summary?.totalPayableByGuestCents);
+  const currency = typeof snapshot?.summary?.currency === 'string' ? snapshot.summary.currency : null;
+  if (cents == null || !Number.isSafeInteger(cents) || cents < 0) {
+    return { cents: null, currency, source: null, reason: 'accepted_contract_amount_missing' };
   }
-
-  const guestCents = asNumber(booking.guest_total_cents);
-  if (guestCents != null && Number.isSafeInteger(guestCents) && guestCents >= 0) {
-    return { cents: guestCents, source: 'guest_total_cents' };
-  }
-
-  return { cents: null, source: null };
+  if (!currency) return { cents, currency: null, source: 'accepted_contract_snapshot.totalPayableByGuestCents', reason: 'currency_unavailable' };
+  return {
+    cents,
+    currency,
+    source: 'accepted_contract_snapshot.totalPayableByGuestCents',
+    reason: null,
+  };
 }
 
 async function getLockedOwnerPayoutCents(client: SupabaseClient, bookingRequestId: string, readyStay: boolean) {
+  if (readyStay) {
+    const [submissionStays, soldStays] = await Promise.all([
+      client.from('ready_stays').select('id, rental_id').eq('booking_request_id', bookingRequestId).limit(2),
+      client.from('ready_stays').select('id, rental_id').eq('sold_booking_request_id', bookingRequestId).limit(2),
+    ]);
+    const stayError = submissionStays.error || soldStays.error;
+    const stays = [...(submissionStays.data ?? []), ...(soldStays.data ?? [])]
+      .filter((row, index, all) => all.findIndex((candidate) => candidate.id === row.id) === index);
+    if (stayError || !stays || stays.length !== 1 || !stays[0]?.rental_id) {
+      return { cents: null, source: null, conflict: Boolean(stayError || (stays?.length ?? 0) > 1) };
+    }
+    const { data: rental, error: rentalError } = await client.from('rentals')
+      .select('id, owner_total_cents, rental_amount_cents').eq('id', stays[0].rental_id).maybeSingle();
+    if (rentalError) return { cents: null, source: null, conflict: true };
+    if (!rental) return { cents: null, source: null, conflict: false };
+    const lockedOwnerTotal = rental.owner_total_cents == null ? null : Number(rental.owner_total_cents);
+    const lockedRentalAmount = rental.rental_amount_cents == null ? null : Number(rental.rental_amount_cents);
+    if (lockedOwnerTotal != null && lockedRentalAmount != null && lockedOwnerTotal !== lockedRentalAmount) {
+      return { cents: null, source: null, conflict: true };
+    }
+    const cents = lockedOwnerTotal ?? lockedRentalAmount;
+    if (cents == null || !Number.isSafeInteger(cents) || cents < 0) return { cents: null, source: null, conflict: false };
+    return { cents, source: lockedOwnerTotal != null ? 'rentals.owner_total_cents' : 'rentals.rental_amount_cents', conflict: false };
+  }
+
   const { data: matches, error: matchesError } = await client
     .from('booking_matches')
     .select('id, owner_total_cents')
@@ -156,21 +190,50 @@ async function getLockedOwnerPayoutCents(client: SupabaseClient, bookingRequestI
     .filter((value): value is number => value != null && Number.isSafeInteger(Number(value)))
     .map(Number);
 
-  if (readyStay) {
-    const { data: stays, error } = await client.from('ready_stays')
-      .select('owner_total_cents').eq('booking_request_id', bookingRequestId).limit(2);
-    if (error) return { cents: null, source: null, conflict: true };
-    const readyValues = (stays ?? []).map((row) => row.owner_total_cents)
-      .filter((value): value is number => value != null && Number.isSafeInteger(Number(value))).map(Number);
-    if (readyValues.length > 1 || readyValues.some((value) => value !== readyValues[0])) return { cents: null, source: null, conflict: true };
-    if (readyValues.length === 1) return { cents: readyValues[0], source: 'ready_stays.owner_total_cents', conflict: false };
-  }
-
   const candidates = [...rentalValues.map((cents) => ({ cents, source: 'rentals.locked_owner_total' })),
     ...matchValues.map((cents) => ({ cents, source: 'booking_matches.owner_total_cents' }))];
   if (!candidates.length) return { cents: null, source: null, conflict: false };
   if (candidates.some((item) => item.cents !== candidates[0].cents)) return { cents: null, source: null, conflict: true };
   return { ...candidates[0], conflict: false };
+}
+
+/** Completed-booking gate used before an admin approval can become payable. */
+export async function affiliateBookingHasCompletedStay(client: SupabaseClient, bookingRequestId: string) {
+  const { data: booking, error: bookingError } = await client.from('booking_requests')
+    .select('payment_status')
+    .eq('id', bookingRequestId)
+    .maybeSingle();
+  if (bookingError || booking?.payment_status !== 'paid') return false;
+
+  const [{ data: stays, error: stayError }, { data: matches, error: matchError }] = await Promise.all([
+    client.from('ready_stays').select('rental_id').eq('booking_request_id', bookingRequestId),
+    client.from('booking_matches').select('id').eq('booking_id', bookingRequestId),
+  ]);
+  if (stayError || matchError) return false;
+  const { data: soldStays, error: soldStayError } = await client.from('ready_stays')
+    .select('rental_id').eq('sold_booking_request_id', bookingRequestId);
+  if (soldStayError) return false;
+  const rentalIds = [...(stays ?? []), ...(soldStays ?? [])].map((row) => row.rental_id).filter((id): id is string => typeof id === 'string');
+  const matchIds = (matches ?? []).map((row) => row.id).filter((id): id is string => typeof id === 'string');
+  const rentalQuery = client.from('rentals').select('id, status');
+  const [readyRentals, matchedRentals] = await Promise.all([
+    rentalIds.length ? rentalQuery.in('id', rentalIds) : Promise.resolve({ data: [], error: null }),
+    matchIds.length
+      ? client.from('rentals').select('id, status').in('match_id', matchIds)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+  if (readyRentals.error || matchedRentals.error) return false;
+  const rentals = [...(readyRentals.data ?? []), ...(matchedRentals.data ?? [])];
+  if (rentals.some((rental) => normalizeStatus(rental.status) === 'checked_out')) return true;
+  const completedCandidateIds = rentals.map((rental) => rental.id).filter((id): id is string => typeof id === 'string');
+  if (!completedCandidateIds.length) return false;
+  const { data: checkOutMilestones, error: milestoneError } = await client.from('rental_milestones')
+    .select('id')
+    .in('rental_id', completedCandidateIds)
+    .eq('code', 'check_out')
+    .eq('status', 'completed')
+    .limit(1);
+  return !milestoneError && Boolean(checkOutMilestones?.length);
 }
 
 function hasCanonicalAttribution(booking: BookingRow, leadAffiliateId: string | null) {
@@ -398,9 +461,6 @@ export async function ensureAffiliateConversionForBooking({
         'visitor_session_id',
         'visitor_id',
         'referral_code',
-        'guest_total_cents_final',
-        'guest_total_cents',
-        'deposit_currency',
         'deposit_due',
         'deposit_paid',
         'status',
@@ -509,17 +569,34 @@ export async function ensureAffiliateConversionForBooking({
   }
 
   const commissionRate = asNumber(affiliate.commission_rate);
-  const guestAmount = selectGuestAccommodationAmount(booking);
+  const guestAmount = await getAcceptedContractGuestAmount(supabase, bookingRequestId);
   const lockedOwner = await getLockedOwnerPayoutCents(supabase, bookingRequestId, readyStayBooking);
   const calculation = calculateAffiliateServiceRevenue({
     guestAccommodationCents: guestAmount.cents,
     ownerPayoutCents: lockedOwner.cents,
-    currency: booking.deposit_currency,
+    currency: guestAmount.currency,
     commissionRate,
   });
+  const { data: openEvents, error: openEventError } = await supabase.from('affiliate_conversion_events')
+    .select('id, review_reason')
+    .eq('booking_request_id', bookingRequestId)
+    .is('resolved_at', null);
   const existing = await getExistingConversion(supabase, bookingRequestId);
 
   if (existing) {
+    if (openEventError) {
+      await supabase.from('affiliate_conversions').update({ review_required: true, review_reason: 'affiliate_financial_event_lookup_failed' }).eq('id', existing.id);
+      return { created: false, eligible: false, conversionId: existing.id, reason: 'review_required:affiliate_financial_event_lookup_failed' };
+    }
+    if (openEvents?.length) {
+      if (existing.status !== 'paid' && existing.status !== 'void') {
+        await supabase.from('affiliate_conversions').update({ review_required: true, review_reason: 'stripe_refund_or_dispute_requires_manual_review' }).eq('id', existing.id);
+      }
+      const { error: eventLinkError } = await supabase.from('affiliate_conversion_events').update({ affiliate_conversion_id: existing.id })
+        .eq('booking_request_id', bookingRequestId).is('resolved_at', null);
+      if (eventLinkError) return { created: false, eligible: false, conversionId: existing.id, reason: 'review_required:affiliate_financial_event_link_failed' };
+      return { created: false, eligible: false, conversionId: existing.id, reason: 'review_required:stripe_refund_or_dispute_requires_manual_review' };
+    }
     const updated = await updateExistingConversion({
       client: supabase,
       existing,
@@ -545,30 +622,37 @@ export async function ensureAffiliateConversionForBooking({
     };
   }
 
+  const calculationReviewReason = calculation.eligible ? null : guestAmount.reason ?? calculation.reason;
   const reviewReason = lockedOwner.conflict
     ? 'owner_payout_records_conflict'
     : selfReferral
       ? 'self_referral_policy_requires_business_decision'
-      : calculation.eligible ? null : calculation.reason;
+      : openEventError
+        ? 'affiliate_financial_event_lookup_failed'
+        : openEvents?.length
+          ? 'stripe_refund_or_dispute_requires_manual_review'
+      : calculationReviewReason;
   const requiresReview = Boolean(reviewReason);
+  const hasReliableFinancialBasis = calculation.eligible && !lockedOwner.conflict && !openEventError && !openEvents?.length;
+  const canCalculateCommission = hasReliableFinancialBasis && !selfReferral;
   const insertPayload = {
     affiliate_id: affiliateId,
     lead_id: legacyLead.leadId,
     booking_request_id: bookingRequestId,
     status: 'pending',
-    booking_amount_usd: calculation.eligible && !selfReferral ? calculation.serviceRevenueCents / 100 : null,
+    booking_amount_usd: canCalculateCommission ? calculation.serviceRevenueCents / 100 : null,
     commission_rate: commissionRate ?? 0,
-    commission_amount_usd: calculation.eligible && !selfReferral ? calculation.commissionCents / 100 : null,
+    commission_amount_usd: canCalculateCommission ? calculation.commissionCents / 100 : null,
     confirmed_at: nowIso,
     conversion_source: source,
     rental_id: resolvedRentalId,
     confirmed_event: confirmedEvent,
     eligibility_confirmed_at: nowIso,
-    booking_amount_source: calculation.eligible ? calculation.basis : `review:${calculation.reason}`,
-    service_revenue_cents: calculation.eligible ? calculation.serviceRevenueCents : null,
+    booking_amount_source: hasReliableFinancialBasis ? calculation.basis : `review:${reviewReason ?? 'unavailable'}`,
+    service_revenue_cents: hasReliableFinancialBasis ? calculation.serviceRevenueCents : null,
     guest_accommodation_cents: guestAmount.cents,
     owner_payout_cents: lockedOwner.cents,
-    calculation_basis: calculation.eligible ? calculation.basis : null,
+    calculation_basis: hasReliableFinancialBasis ? calculation.basis : null,
     review_required: requiresReview,
     review_reason: reviewReason,
     guest_amount_source: guestAmount.source,
@@ -608,6 +692,16 @@ export async function ensureAffiliateConversionForBooking({
   }
 
   const conversionId = (inserted?.id as string | null | undefined) ?? '';
+  if (openEvents?.length && conversionId) {
+    const { error: eventLinkError } = await supabase.from('affiliate_conversion_events')
+      .update({ affiliate_conversion_id: conversionId })
+      .eq('booking_request_id', bookingRequestId)
+      .is('resolved_at', null);
+    if (eventLinkError) {
+      console.error('[affiliate-conversion] financial event link failed', { booking_request_id: bookingRequestId, conversion_id: conversionId });
+      return { created: true, eligible: false, conversionId, reason: 'review_required:affiliate_financial_event_link_failed' };
+    }
+  }
   logConversionDecision({
     bookingRequestId,
     affiliateId,

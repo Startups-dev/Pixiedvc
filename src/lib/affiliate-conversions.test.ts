@@ -19,6 +19,7 @@ function makeDb(seed: Record<string, Row[]>) {
       chain.select = () => chain;
       chain.eq = (key: string, value: unknown) => { filters.push((row) => row[key] === value); return chain; };
       chain.in = (key: string, values: unknown[]) => { filters.push((row) => values.includes(row[key])); return chain; };
+      chain.is = (key: string, value: unknown) => { filters.push((row) => row[key] === value); return chain; };
       chain.not = () => chain;
       chain.order = () => chain;
       chain.limit = () => chain;
@@ -58,12 +59,14 @@ function booking(extra: Row = {}): Row {
 function baseDb(inputBooking: Row, { ready = false, ownerPayout = 272_500 as number | null, existing = [] as Row[] } = {}) {
   return makeDb({
     booking_requests: [inputBooking],
-    ready_stays: ready ? [{ id: "ready-1", booking_request_id: "booking-1", owner_total_cents: ownerPayout }] : [],
+    contracts: [{ booking_request_id: "booking-1", guest_accepted_at: "2026-11-30T00:00:00Z", created_at: "2026-11-30T00:00:00Z", snapshot: { summary: { totalPayableByGuestCents: 360_000, currency: "USD" } } }],
+    ready_stays: ready ? [{ id: "ready-1", booking_request_id: "owner-submission-1", sold_booking_request_id: "booking-1", rental_id: "rental-1" }] : [],
     booking_matches: [{ id: "match-1", booking_id: "booking-1", owner_total_cents: ownerPayout }],
     rentals: [{ id: "rental-1", match_id: "match-1", owner_total_cents: ownerPayout, rental_amount_cents: ownerPayout }],
     affiliate_leads: [],
     affiliates: [{ id: "affiliate-1", auth_user_id: "affiliate-user", status: "active", commission_rate: 0.1 }],
     affiliate_conversions: existing,
+    affiliate_conversion_events: [],
     rental_milestones: [],
   });
 }
@@ -95,6 +98,25 @@ describe("affiliate conversion evaluation", () => {
     const result = await ensureAffiliateConversionForBooking({ bookingRequestId: "booking-1", source: "owner_match_confirmation" });
     expect(result).toMatchObject({ created: true, eligible: false });
     expect(db.inserted[0]).toMatchObject({ booking_amount_usd: null, commission_amount_usd: null, review_required: true, review_reason: "owner_payout_missing" });
+  });
+
+  it("holds a conversion when only the booking-estimate field exists without an accepted contract snapshot", async () => {
+    const db = baseDb(booking({ guest_total_cents_final: null, guest_total_cents: 360_000 }));
+    db.tables.contracts = [];
+    adminClient.mockReturnValue(db.client);
+    const result = await ensureAffiliateConversionForBooking({ bookingRequestId: "booking-1", source: "owner_match_confirmation" });
+    expect(result).toMatchObject({ created: true, eligible: false, reason: "review_required:accepted_contract_missing" });
+    expect(db.inserted[0]).toMatchObject({ guest_accommodation_cents: null, guest_amount_source: null, booking_amount_usd: null, commission_amount_usd: null, review_required: true });
+  });
+
+  it("links and holds a conversion when a refund event arrives before conversion creation", async () => {
+    const db = baseDb(booking());
+    db.tables.affiliate_conversion_events = [{ id: "event-1", booking_request_id: "booking-1", affiliate_conversion_id: null, event_type: "charge.refunded", review_reason: "stripe_refund_requires_manual_review", resolved_at: null }];
+    adminClient.mockReturnValue(db.client);
+    const result = await ensureAffiliateConversionForBooking({ bookingRequestId: "booking-1", source: "owner_match_confirmation" });
+    expect(result).toMatchObject({ created: true, eligible: false, reason: "review_required:stripe_refund_or_dispute_requires_manual_review" });
+    expect(db.inserted[0]).toMatchObject({ review_required: true, commission_amount_usd: null });
+    expect(db.tables.affiliate_conversion_events[0].affiliate_conversion_id).toBe(db.inserted[0].id);
   });
 
   it("is idempotent when Ready Stay payment/transfer paths both evaluate the booking", async () => {

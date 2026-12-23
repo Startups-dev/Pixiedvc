@@ -44,6 +44,7 @@ export default function AdminAffiliateConversionsClient({
     bookingAmount: string,
     reviewNotes: string,
     voidReason: string,
+    reviewResolution: string,
   ) {
     if (status === "void" && !voidReason.trim()) {
       alert("Void reason is required.");
@@ -59,6 +60,7 @@ export default function AdminAffiliateConversionsClient({
         booking_amount_usd: bookingAmount ? Number(bookingAmount) : null,
         review_notes: reviewNotes.trim() || null,
         void_reason: voidReason.trim() || null,
+        review_resolution: reviewResolution || null,
       }),
     });
     setSavingId(null);
@@ -104,6 +106,7 @@ function ConversionRow({
     bookingAmount: string,
     reviewNotes: string,
     voidReason: string,
+    reviewResolution: string,
   ) => void;
   savingId: string | null;
 }) {
@@ -113,6 +116,7 @@ function ConversionRow({
   );
   const [reviewNotes, setReviewNotes] = useState(conversion.review_notes ?? "");
   const [voidReason, setVoidReason] = useState(conversion.void_reason ?? "");
+  const [reviewResolution, setReviewResolution] = useState("");
 
   return (
     <div className="rounded-2xl border border-[#3a3a3a] bg-[#212121] p-4">
@@ -175,7 +179,7 @@ function ConversionRow({
         <div className="flex items-end">
           <button
             type="button"
-            onClick={() => onSave(conversion.id, status, bookingAmount, reviewNotes, voidReason)}
+            onClick={() => onSave(conversion.id, status, bookingAmount, reviewNotes, voidReason, reviewResolution)}
             className="rounded-full bg-[#10a37f] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0d8c6d]"
             disabled={savingId === conversion.id}
           >
@@ -183,6 +187,21 @@ function ConversionRow({
           </button>
         </div>
       </div>
+
+      {conversion.review_required ? (
+        <label className="mt-3 flex max-w-xl flex-col gap-1 text-xs uppercase tracking-[0.2em] text-[#8e8ea0]">
+          Financial event resolution (required for refund, dispute, or cancellation holds)
+          <select
+            value={reviewResolution}
+            onChange={(event) => setReviewResolution(event.target.value)}
+            className="rounded-xl border border-[#3a3a3a] bg-[#2a2a2a] px-3 py-2 text-sm normal-case tracking-normal text-[#ececec]"
+          >
+            <option value="">Select after reviewing source records</option>
+            <option value="no_financial_impact">No remaining financial impact</option>
+            <option value="adjusted_service_revenue">Service revenue adjusted and documented</option>
+          </select>
+        </label>
+      ) : null}
 
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className="flex flex-col gap-1 text-xs uppercase tracking-[0.2em] text-[#8e8ea0]">
