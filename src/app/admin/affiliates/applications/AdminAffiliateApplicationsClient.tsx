@@ -231,7 +231,7 @@ export default function AdminAffiliateApplicationsClient({
               {selected.status === "pending" ? (
                 <div className="grid gap-2">
                   <p className="text-[11px] text-[#8e8ea0]">
-                    Basic keeps affiliate status as pending review. Verified and Elite set verified affiliate access.
+                    Approval activates portal access at the selected affiliate tier.
                   </p>
                   <button
                     type="button"
@@ -239,7 +239,7 @@ export default function AdminAffiliateApplicationsClient({
                     disabled={saving !== null}
                     onClick={() => runAction("approve_basic")}
                   >
-                    {saving === "approve_basic" ? "Approving…" : "Approve Basic (Pending Review)"}
+                    {saving === "approve_basic" ? "Approving…" : "Approve Partner"}
                   </button>
                   <button
                     type="button"
@@ -255,7 +255,7 @@ export default function AdminAffiliateApplicationsClient({
                     disabled={saving !== null}
                     onClick={() => runAction("approve_elite")}
                   >
-                    {saving === "approve_elite" ? "Approving…" : "Approve Elite"}
+                    {saving === "approve_elite" ? "Approving…" : "Approve Elite / Ambassador"}
                   </button>
                   <button
                     type="button"

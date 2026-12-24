@@ -38,24 +38,20 @@ async function findAuthUserByEmail(client: SupabaseClient, email: string) {
 
   while (page <= 10) {
     const { data, error } = await client.auth.admin.listUsers({ page, perPage: 200 });
-    if (error) return null;
+    if (error) throw error;
 
     const found = data.users.find((u) => (u.email ?? "").toLowerCase() === target);
     if (found) return found;
 
-    if (!data.users.length || data.users.length < 200) break;
+    if (data.users.length < 200) return null;
     page += 1;
   }
 
-  return null;
+  // An incomplete lookup must not be treated as an absent account.
+  throw new Error("Affiliate auth user lookup exceeded its page limit.");
 }
 
 async function ensureAffiliateAuthUser(client: SupabaseClient, email: string, displayName: string) {
-  const existing = await findAuthUserByEmail(client, email);
-  if (existing?.id) {
-    return { id: existing.id, invited: false, actionLink: null as string | null };
-  }
-
   const siteOrigin = (process.env.NEXT_PUBLIC_SITE_URL ?? "").replace(/\/$/, "");
   const redirectTo = siteOrigin
     ? `${siteOrigin}/auth/callback?next=${encodeURIComponent("/affiliate/dashboard")}`
@@ -68,13 +64,7 @@ async function ensureAffiliateAuthUser(client: SupabaseClient, email: string, di
     options: { redirectTo, data: { display_name: displayName } },
   });
 
-  if (invite.error) {
-    const maybeNowExisting = await findAuthUserByEmail(client, email);
-    if (maybeNowExisting?.id) {
-      return { id: maybeNowExisting.id, invited: false, actionLink: null as string | null };
-    }
-    throw invite.error;
-  }
+  if (invite.error) throw invite.error;
 
   return {
     id: invite.data.user?.id ?? null,
@@ -162,18 +152,83 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: "Only pending applications can be approved." }, { status: 400 });
   }
 
+  // Check the required application link before generating an Auth invitation
+  // or writing profiles/affiliates. Older installations can lack this column.
+  const { data: applicationLink, error: schemaError } = await client
+    .from("affiliate_applications")
+    .select("auth_user_id")
+    .eq("id", id)
+    .maybeSingle();
+  if (schemaError) {
+    return NextResponse.json({
+      error: "Affiliate approval is unavailable. Check the affiliate application auth-link migration and database schema cache before retrying.",
+    }, { status: 503 });
+  }
+
   const displayName = application.display_name?.trim() || application.email.split("@")[0] || "Affiliate";
   const tier = action === "approve_elite" ? "elite" : action === "approve_verified" ? "verified" : "basic";
   const affiliateStatus = "active";
   const commissionRate = action === "approve_elite" ? 0.08 : action === "approve_verified" ? 0.07 : 0.06;
 
-  const { data: existingAffiliate } = await client
+  const affiliateLookup = await client
     .from("affiliates")
     .select("id, slug, auth_user_id")
     .eq("email", application.email)
     .maybeSingle();
 
-  let authUserId = existingAffiliate?.auth_user_id ?? null;
+  if (affiliateLookup.error) {
+    return NextResponse.json({ error: "Unable to check the existing affiliate. No approval changes were made." }, { status: 503 });
+  }
+  let existingAffiliate = affiliateLookup.data;
+
+  if (!applicationLink) {
+    return NextResponse.json({ error: "Unable to validate the application account link. No approval changes were made." }, { status: 503 });
+  }
+
+  const applicationAuthId = typeof applicationLink.auth_user_id === "string" ? applicationLink.auth_user_id : null;
+  const affiliateAuthId = typeof existingAffiliate?.auth_user_id === "string" ? existingAffiliate.auth_user_id : null;
+  if (applicationAuthId && affiliateAuthId && applicationAuthId !== affiliateAuthId) {
+    return NextResponse.json({ error: "The application and affiliate are linked to different accounts. Resolve the account link before approving." }, { status: 409 });
+  }
+
+  const linkedAuthId = affiliateAuthId ?? applicationAuthId;
+  if (linkedAuthId) {
+    const { data: affiliateByAuthId, error: affiliateByAuthIdError } = await client
+      .from("affiliates")
+      .select("id, slug, auth_user_id, email")
+      .eq("auth_user_id", linkedAuthId)
+      .maybeSingle();
+    if (affiliateByAuthIdError) {
+      return NextResponse.json({ error: "Unable to verify the linked affiliate account. No approval changes were made." }, { status: 503 });
+    }
+    if (affiliateByAuthId && affiliateByAuthId.email.trim().toLowerCase() !== application.email.trim().toLowerCase()) {
+      return NextResponse.json({ error: "The linked authentication account belongs to a different affiliate record. Resolve the account link before approving." }, { status: 409 });
+    }
+    if (affiliateByAuthId && existingAffiliate && affiliateByAuthId.id !== existingAffiliate.id) {
+      return NextResponse.json({ error: "The application email and authentication account resolve to different affiliate records. Resolve the account link before approving." }, { status: 409 });
+    }
+    if (!existingAffiliate && affiliateByAuthId) existingAffiliate = affiliateByAuthId;
+
+    const { data: linkedAuth, error: linkedAuthError } = await client.auth.admin.getUserById(linkedAuthId);
+    if (linkedAuthError || !linkedAuth.user) {
+      return NextResponse.json({ error: "The linked authentication account is missing or unavailable. Resolve the account link before approving." }, { status: 409 });
+    }
+    if ((linkedAuth.user.email ?? "").trim().toLowerCase() !== application.email.trim().toLowerCase()) {
+      return NextResponse.json({ error: "The linked authentication account email does not match the application. Resolve the account link before approving." }, { status: 409 });
+    }
+  } else {
+    let unlinkedAuthUser;
+    try {
+      unlinkedAuthUser = await findAuthUserByEmail(client, application.email);
+    } catch {
+      return NextResponse.json({ error: "Unable to verify whether an authentication account already exists. No approval changes were made." }, { status: 502 });
+    }
+    if (unlinkedAuthUser) {
+      return NextResponse.json({ error: "An authentication account already exists for this email but is not linked to this application or affiliate. Resolve the account link before approving." }, { status: 409 });
+    }
+  }
+
+  let authUserId = linkedAuthId;
   let invitedNewUser = false;
   let invitationActionLink: string | null = null;
   if (!authUserId) {
