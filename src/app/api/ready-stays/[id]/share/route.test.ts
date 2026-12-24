@@ -6,21 +6,33 @@ import { GET } from "./route";
 
 let stay: Record<string, unknown> | null;
 let queryError = false;
+let affiliate: Record<string, unknown> | null;
+const resolveAffiliateMock = vi.fn(async (...args: unknown[]) => {
+  void args;
+  return { data: [{ affiliate_id: "affiliate-1" }], error: null };
+});
+const getUserMock = vi.hoisted(() => vi.fn());
 
-vi.mock("@/lib/supabase-server", () => ({ createSupabaseServerClient: vi.fn(async () => ({})) }));
+vi.mock("@/lib/supabase-server", () => ({ createSupabaseServerClient: vi.fn(async () => ({ auth: { getUser: getUserMock } })) }));
 vi.mock("@/lib/supabase-admin", () => ({
   getSupabaseAdminClient: vi.fn(() => ({
-    from: () => ({
-      select: () => ({
-        eq: () => ({ maybeSingle: async () => ({ data: stay, error: queryError ? { message: "db failure" } : null }) }),
-      }),
-    }),
+    from: (table: string) => {
+      const query: Record<string, unknown> = {};
+      query.select = () => query;
+      query.eq = () => query;
+      query.maybeSingle = async () => ({ data: table === "affiliates" ? affiliate : stay, error: queryError ? { message: "db failure" } : null });
+      return query;
+    },
+  rpc: (...args: unknown[]) => resolveAffiliateMock(...args),
   })),
 }));
 
 describe("GET /api/ready-stays/[id]/share", () => {
   beforeEach(() => {
     queryError = false;
+    affiliate = null;
+    getUserMock.mockReset().mockResolvedValue({ data: { user: null } });
+    resolveAffiliateMock.mockClear();
     vi.mocked(createSupabaseServerClient).mockClear();
     vi.mocked(getSupabaseAdminClient).mockClear();
     stay = {
@@ -78,5 +90,21 @@ describe("GET /api/ready-stays/[id]/share", () => {
     const response = await GET(new Request("https://hannadvc.com"), { params: { id: "22222222-2222-4222-8222-222222222222" } });
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ error: "Ready Stay not found." });
+  });
+
+  it("returns a validated tracked deep link when the current URL explicitly carries a referral", async () => {
+    const response = await GET(new Request("https://hannadvc.com/api/ready-stays/id/share?ref=partner"), { params: { id: "11111111-1111-4111-8111-111111111111" } });
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body.href).toBe("/go/partner?to=%2Fready-stays%2F11111111-1111-4111-8111-111111111111");
+    expect(resolveAffiliateMock).toHaveBeenCalledWith("resolve_affiliate", { slug_or_code: "partner" });
+  });
+
+  it("uses the signed-in active affiliate's own slug instead of a visitor's page referral", async () => {
+    getUserMock.mockResolvedValue({ data: { user: { id: "affiliate-user" } } });
+    affiliate = { slug: "my-partner", status: "active" };
+    const response = await GET(new Request("https://hannadvc.com/api/ready-stays/id/share?ref=original-partner"), { params: { id: "11111111-1111-4111-8111-111111111111" } });
+    const body = await response.json();
+    expect(body.href).toBe("/go/my-partner?to=%2Fready-stays%2F11111111-1111-4111-8111-111111111111");
   });
 });

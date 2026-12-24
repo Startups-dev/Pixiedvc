@@ -65,6 +65,8 @@ export async function POST(request: Request) {
     params.append('client_reference_id', contract.booking_request_id);
     params.append('metadata[booking_request_id]', contract.booking_request_id);
     params.append('metadata[payment_type]', 'booking');
+    params.append('payment_intent_data[metadata][booking_request_id]', contract.booking_request_id);
+    params.append('payment_intent_data[metadata][payment_type]', 'booking');
 
     const response = await fetch('https://api.stripe.com/v1/checkout/sessions', {
       method: 'POST',

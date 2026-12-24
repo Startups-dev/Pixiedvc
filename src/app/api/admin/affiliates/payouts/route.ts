@@ -4,6 +4,7 @@ import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { requireAdminEmail } from "@/lib/require-admin";
 import { sendAffiliatePayoutPaid } from "@/lib/affiliate-emails";
+import { affiliateBookingHasCompletedStay } from "@/lib/affiliate-conversions";
 
 function startOfDay(date: Date) {
   const copy = new Date(date);
@@ -30,7 +31,10 @@ function cleanText(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-async function findOverlappingRuns(client: any, rangeStartValue: string, rangeEndValue: string) {
+type AdminClient = NonNullable<ReturnType<typeof getSupabaseAdminClient>>;
+type PayoutRunSummary = { id: string; period_start: string; period_end: string; status: string; created_at: string };
+
+async function findOverlappingRuns(client: AdminClient, rangeStartValue: string, rangeEndValue: string) {
   const { data, error } = await client
     .from("affiliate_payout_runs")
     .select("id, period_start, period_end, status, created_at")
@@ -38,7 +42,7 @@ async function findOverlappingRuns(client: any, rangeStartValue: string, rangeEn
     .lte("period_start", rangeEndValue)
     .order("period_start", { ascending: true });
 
-  return { data: data ?? [], error };
+  return { data: (data ?? []) as PayoutRunSummary[], error };
 }
 
 async function getAdminContext() {
@@ -98,9 +102,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: existingRunsError.message }, { status: 400 });
   }
 
-  const exactMatch = existingRuns.find(
-    (run: any) => run.period_start === rangeStartValue && run.period_end === rangeEndValue,
-  );
+  const exactMatch = existingRuns.find((run) => run.period_start === rangeStartValue && run.period_end === rangeEndValue);
   if (exactMatch) {
     return NextResponse.json(
       { error: "A payout run for this period already exists.", existing_run: exactMatch },
@@ -123,6 +125,7 @@ export async function POST(request: Request) {
     booking_amount_usd: number | null;
     commission_rate: number | null;
     status: string | null;
+    review_required: boolean | null;
     confirmed_at: string | null;
     payout_run_id: string | null;
   };
@@ -130,9 +133,10 @@ export async function POST(request: Request) {
   const { data: conversions, error: conversionError } = await client
     .from("affiliate_conversions")
     .select(
-      "id, affiliate_id, booking_request_id, commission_amount_usd, booking_amount_usd, commission_rate, status, confirmed_at, payout_run_id",
+      "id, affiliate_id, booking_request_id, commission_amount_usd, booking_amount_usd, commission_rate, status, confirmed_at, payout_run_id, review_required",
     )
     .eq("status", "approved")
+    .eq("review_required", false)
     .is("payout_run_id", null)
     .not("confirmed_at", "is", null)
     .gte("confirmed_at", start.toISOString())
@@ -142,10 +146,32 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: conversionError.message }, { status: 400 });
   }
 
-  const eligible = ((conversions ?? []) as EligibleConversion[]).filter((row) => {
+  let eligible = ((conversions ?? []) as EligibleConversion[]).filter((row) => {
     const commission = asPositiveNumber(row.commission_amount_usd);
     return Boolean(commission);
   });
+
+  const completedBookingIds = new Set((await Promise.all(eligible.map(async (row) =>
+    await affiliateBookingHasCompletedStay(client, row.booking_request_id) ? row.id : null,
+  ))).filter((id): id is string => Boolean(id)));
+  eligible = eligible.filter((row) => completedBookingIds.has(row.id));
+
+  if (eligible.length) {
+    const [byConversion, byBooking] = await Promise.all([
+      client.from("affiliate_conversion_events").select("affiliate_conversion_id, booking_request_id")
+        .in("affiliate_conversion_id", eligible.map((row) => row.id)).is("resolved_at", null),
+      client.from("affiliate_conversion_events").select("affiliate_conversion_id, booking_request_id")
+        .in("booking_request_id", eligible.map((row) => row.booking_request_id)).is("resolved_at", null),
+    ]);
+    if (byConversion.error || byBooking.error) return NextResponse.json({ error: "Affiliate financial review events could not be checked." }, { status: 500 });
+    const openEvents = [...(byConversion.data ?? []), ...(byBooking.data ?? [])];
+    const heldIds = new Set<string>();
+    for (const row of eligible) {
+      if (openEvents.some((event: { affiliate_conversion_id?: string | null; booking_request_id?: string | null }) =>
+        event.affiliate_conversion_id === row.id || event.booking_request_id === row.booking_request_id)) heldIds.add(row.id);
+    }
+    eligible = eligible.filter((row) => !heldIds.has(row.id));
+  }
 
   const { data: payoutRun, error: runError } = await client
     .from("affiliate_payout_runs")
@@ -162,9 +188,7 @@ export async function POST(request: Request) {
   if (runError) {
     if (runError.code === "23505") {
       const { data: conflicts } = await findOverlappingRuns(client, rangeStartValue, rangeEndValue);
-      const exact = (conflicts ?? []).find(
-        (run: any) => run.period_start === rangeStartValue && run.period_end === rangeEndValue,
-      );
+      const exact = (conflicts ?? []).find((run: PayoutRunSummary) => run.period_start === rangeStartValue && run.period_end === rangeEndValue);
       return NextResponse.json(
         { error: "A payout run for this period already exists.", existing_run: exact ?? null },
         { status: 400 },
@@ -275,6 +299,27 @@ export async function PATCH(request: Request) {
     }
     if (item.status === "paid") {
       return NextResponse.json({ ok: true, deduplicated: true, notification: "already_processed" });
+    }
+
+    if (item.conversion_id) {
+      const { data: conversion, error: conversionError } = await client.from("affiliate_conversions")
+        .select("id, booking_request_id, status, review_required")
+        .eq("id", item.conversion_id)
+        .maybeSingle();
+      if (conversionError || !conversion || conversion.status !== "approved" || conversion.review_required) {
+        return NextResponse.json({ error: "This conversion is not cleared for payout." }, { status: 409 });
+      }
+      const [linkedEvents, bookingEvents] = await Promise.all([
+        client.from("affiliate_conversion_events").select("id").eq("affiliate_conversion_id", item.conversion_id).is("resolved_at", null).limit(1),
+        client.from("affiliate_conversion_events").select("id").eq("booking_request_id", conversion.booking_request_id).is("resolved_at", null).limit(1),
+      ]);
+      if (linkedEvents.error || bookingEvents.error) return NextResponse.json({ error: "Financial review events could not be checked." }, { status: 500 });
+      if ((linkedEvents.data ?? []).length || (bookingEvents.data ?? []).length) {
+        return NextResponse.json({ error: "This conversion has unresolved financial review events." }, { status: 409 });
+      }
+      if (!await affiliateBookingHasCompletedStay(client, conversion.booking_request_id)) {
+        return NextResponse.json({ error: "This booking must be fully paid and the stay completed before payout." }, { status: 409 });
+      }
     }
 
     const paymentMethod = cleanText(payload?.payment_method) ?? "manual";

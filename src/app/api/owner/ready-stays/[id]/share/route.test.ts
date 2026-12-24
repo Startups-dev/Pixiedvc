@@ -12,15 +12,21 @@ vi.mock("@/lib/supabase-server", () => ({
 
 vi.mock("@/lib/supabase-admin", () => ({
   getSupabaseAdminClient: vi.fn(() => ({
-    from: (table: string) => ({
-      select: () => ({
-        eq: (column: string, value: string) => ({
-          maybeSingle: async () => table === "owners"
-            ? { data: column === "user_id" ? (value === ownerRow?.user_id ? ownerRow : null) : (value === ownerRow?.id ? ownerRow : null), error: null }
-            : { data: value === stayRow?.id ? stayRow : null, error: null },
-        }),
-      }),
-    }),
+    from: (table: string) => {
+      const filters: Array<[string, string]> = [];
+      const query: Record<string, unknown> = {};
+      query.select = () => query;
+      query.eq = (column: string, value: string) => { filters.push([column, value]); return query; };
+      query.maybeSingle = async () => {
+        if (table === "owners") {
+          const [column, value] = filters[0] ?? [];
+          return { data: column === "user_id" ? (value === ownerRow?.user_id ? ownerRow : null) : (value === ownerRow?.id ? ownerRow : null), error: null };
+        }
+        if (table === "affiliates") return { data: null, error: null };
+        return { data: filters.some(([, value]) => value === stayRow?.id) ? stayRow : null, error: null };
+      };
+      return query;
+    },
   })),
 }));
 

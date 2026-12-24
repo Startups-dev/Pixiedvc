@@ -34,7 +34,7 @@ export default async function AdminAffiliatesPage() {
   const { data: conversions } = await supabase
     .from("affiliate_conversions")
     .select(
-      "id, status, booking_amount_usd, commission_rate, commission_amount_usd, confirmed_at, created_at, reviewed_by, reviewed_at, review_notes, voided_by, voided_at, void_reason, affiliate:affiliates(display_name)",
+      "id, status, booking_amount_usd, commission_rate, commission_amount_usd, confirmed_at, created_at, reviewed_by, reviewed_at, review_notes, voided_by, voided_at, void_reason, service_revenue_cents, guest_accommodation_cents, owner_payout_cents, calculation_basis, guest_amount_source, owner_payout_source, review_required, review_reason, affiliate:affiliates(display_name)",
     )
     .order("created_at", { ascending: false })
     .limit(50);

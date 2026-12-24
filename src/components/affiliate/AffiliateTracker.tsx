@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { getOrCreateAnalyticsIdentity } from "@/lib/analytics/client";
 import { getUtmParams } from "@/lib/analytics/shared";
+import { rememberReferral } from "@/lib/referral";
 
 export default function AffiliateTracker() {
   const searchParams = useSearchParams();
@@ -40,6 +41,9 @@ export default function AffiliateTracker() {
         visitor_session_id: sessionId,
         ...utm,
       }),
+    }).then(async (response) => {
+      const result = await response.json().catch(() => null) as { accepted_ref?: string } | null;
+      if (result?.accepted_ref) rememberReferral(result.accepted_ref, pathname);
     }).catch(() => undefined);
   }, [searchParams, pathname]);
 

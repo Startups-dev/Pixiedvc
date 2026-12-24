@@ -6,6 +6,7 @@ import { isPublicReadyStayRow } from "@/lib/ready-stays/visibility";
 import type { ReadyStayVisibilityRow } from "@/lib/ready-stays/visibility";
 import { resolveReadyStayEffectiveStatus } from "@/lib/ready-stays/effective-status";
 import { resolveResortImage } from "@/lib/resort-image";
+import { buildAffiliateReferralPath } from "@/lib/affiliate-referrals";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,7 @@ function json(body: Record<string, unknown>, status = 200) {
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> | { id: string } },
 ) {
   const { id } = await context.params;
@@ -62,6 +63,27 @@ export async function GET(
 
   const resorts = Array.isArray(stay.resorts) ? stay.resorts[0] : stay.resorts;
   const resortImage = resolveResortImage({ resortCode: resorts?.calculator_code, resortSlug: resorts?.slug, imageIndex: 1 });
+  const explicitRef = new URL(request.url).searchParams.get("ref")?.trim() ?? "";
+  let requestedRef = explicitRef;
+  // Signed-in approved affiliates share their own identity. Public visitors
+  // may only re-share the affiliate explicitly present in this page URL.
+  const { data: { user } } = await supabase.auth.getUser();
+  if (user) {
+    const { data: ownAffiliate } = await db.from("affiliates")
+      .select("slug, status")
+      .eq("auth_user_id", user.id)
+      .eq("status", "active")
+      .maybeSingle();
+    if (ownAffiliate?.slug) requestedRef = ownAffiliate.slug;
+  }
+  let href = `/ready-stays/${stay.id}`;
+  if (requestedRef) {
+    const { data: resolvedAffiliate, error: referralError } = await db.rpc("resolve_affiliate", { slug_or_code: requestedRef });
+    const affiliate = Array.isArray(resolvedAffiliate) ? resolvedAffiliate[0] : null;
+    if (referralError || !affiliate?.affiliate_id) return json({ error: "Referral link is unavailable." }, 400);
+    href = buildAffiliateReferralPath(requestedRef, `/ready-stays/${stay.id}`);
+  }
+
   return json({
     id: stay.id,
     resortName: resorts?.name ?? "Disney Vacation Club resort",
@@ -72,6 +94,6 @@ export async function GET(
     guestPricePerPointCents,
     guestTotalCents,
     imageUrl: resortImage.url,
-    href: `/ready-stays/${stay.id}`,
+    href,
   });
 }

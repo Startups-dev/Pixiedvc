@@ -1,5 +1,5 @@
 const LOCALHOST_URL_RE = /^https?:\/\/(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?$/i;
-const PRODUCTION_REFERRAL_BASE_URL = "https://pixiedvc.com";
+const PRODUCTION_REFERRAL_BASE_URL = "https://hannadvc.com";
 
 function normalizeBaseUrl(value: string | null | undefined) {
   if (!value) return "";
