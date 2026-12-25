@@ -284,6 +284,6 @@ describe("affiliate application approval notifications", () => {
 
   it("preserves the Elite tier for the explicit top-tier approval action", async () => {
     expect((await PATCH(request("approve_elite"))).status).toBe(200);
-    expect(state.affiliate).toMatchObject({ tier: "elite", status: "active" });
+    expect(state.affiliate).toMatchObject({ tier: "elite", status: "active", commission_rate: 0.15 });
   });
 });

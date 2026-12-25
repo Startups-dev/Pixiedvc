@@ -63,6 +63,12 @@ function formatLabel(value: string | null | undefined) {
     .join(" ");
 }
 
+function formatCommissionRate(value: number | null) {
+  if (value == null) return "Rate under review";
+  const percent = value * 100;
+  return `${Number.isInteger(percent) ? percent.toFixed(0) : percent.toFixed(1)}% of service revenue`;
+}
+
 function statusChip(status: string) {
   const normalized = (status ?? "").toLowerCase();
   if (normalized === "paid" || normalized === "active" || normalized === "approved") {
@@ -283,7 +289,7 @@ export default async function AffiliateDashboardPage() {
           <div className="mt-auto rounded-[12px] border border-[#C7A64E]/35 bg-[#10224A] p-4">
             <p className="text-xs font-semibold uppercase tracking-[0.24em] text-[#C7A64E]">Your Partner Tier</p>
             <p className="mt-3 text-lg font-semibold text-white">{formatLabel(affiliate.tier)}</p>
-            <p className="mt-1 text-sm text-[#CBD5E1]">{(affiliate.commissionRate * 100).toFixed(0)}% commission rate</p>
+            <p className="mt-1 text-sm text-[#CBD5E1]">{formatCommissionRate(affiliate.commissionRate)}</p>
           </div>
         </aside>
 
@@ -576,7 +582,7 @@ export default async function AffiliateDashboardPage() {
               </div>
               <div className="flex items-center justify-between gap-4">
                 <span>Commission rate</span>
-                <span className="font-semibold text-[#10224A]">{(affiliate.commissionRate * 100).toFixed(0)}%</span>
+                <span className="font-semibold text-[#10224A]">{formatCommissionRate(affiliate.commissionRate)}</span>
               </div>
             </div>
             <p className="mt-5 rounded-[14px] border border-[#ECECE8] bg-white p-4 text-[14px] leading-6 text-[#58657A]">

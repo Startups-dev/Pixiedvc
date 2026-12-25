@@ -24,6 +24,7 @@ export type AffiliateRow = {
 
 type FormState = {
   id?: string;
+  originalTier?: string;
   displayName: string;
   email: string;
   slug: string;
@@ -45,7 +46,7 @@ const emptyForm: FormState = {
   email: "",
   slug: "",
   referralCode: "",
-  commissionRate: "0.06",
+  commissionRate: "0.10",
   status: "pending_review",
   tier: "basic",
   authUserId: "",
@@ -57,6 +58,23 @@ const emptyForm: FormState = {
   reviewNotes: "",
 };
 
+function tierCommissionRate(tier: string, storedRate?: number) {
+  let expected: number | null = null;
+  let legacy: number | null = null;
+  switch (tier.trim().toLowerCase()) {
+    case "verified":
+    case "verified partner": expected = 0.125; legacy = 0.07; break;
+    case "elite":
+    case "ambassador": expected = 0.15; legacy = 0.08; break;
+    case "basic":
+    case "partner":
+    case "standard": expected = 0.10; legacy = 0.06; break;
+    default: return "Review required";
+  }
+  if (storedRate != null && Math.abs(storedRate - expected) >= 0.0005 && Math.abs(storedRate - legacy) >= 0.0005) return "Review custom override";
+  return `${expected * 100}%`;
+}
+
 export default function AdminAffiliatesClient({ affiliates }: { affiliates: AffiliateRow[] }) {
   const [form, setForm] = useState<FormState>(emptyForm);
   const [saving, setSaving] = useState(false);
@@ -67,6 +85,7 @@ export default function AdminAffiliatesClient({ affiliates }: { affiliates: Affi
   function startEdit(row: AffiliateRow) {
     setForm({
       id: row.id,
+      originalTier: row.tier,
       displayName: row.display_name,
       email: row.email,
       slug: row.slug,
@@ -90,13 +109,12 @@ export default function AdminAffiliatesClient({ affiliates }: { affiliates: Affi
     setSaving(true);
     setMessage(null);
 
-    const payload = {
+    const payload: Record<string, unknown> = {
       id: form.id,
       display_name: form.displayName.trim(),
       email: form.email.trim(),
       slug: form.slug.trim(),
       referral_code: form.referralCode.trim() || null,
-      commission_rate: Number(form.commissionRate),
       status: form.status,
       tier: form.tier,
       auth_user_id: form.authUserId.trim() || null,
@@ -107,6 +125,23 @@ export default function AdminAffiliatesClient({ affiliates }: { affiliates: Affi
       suspend_reason: form.suspendReason.trim() || null,
       review_notes: form.reviewNotes.trim() || null,
     };
+    if (!form.id) {
+      const rate = tierCommissionRate(form.tier);
+      if (rate === "Review required" || rate === "Review custom override") {
+        setSaving(false);
+        setMessage("Choose a recognized Partner, Verified Partner, or Elite/Ambassador tier.");
+        return;
+      }
+      payload.commission_rate = Number.parseFloat(rate) / 100;
+    } else if (form.tier !== form.originalTier) {
+      const rate = tierCommissionRate(form.tier);
+      if (rate === "Review required" || rate === "Review custom override") {
+        setSaving(false);
+        setMessage("Choose a recognized tier before changing the commission tier.");
+        return;
+      }
+      payload.commission_rate = Number.parseFloat(rate) / 100;
+    }
 
     const response = await fetch("/api/admin/affiliates", {
       method: form.id ? "PATCH" : "POST",
@@ -198,10 +233,10 @@ export default function AdminAffiliatesClient({ affiliates }: { affiliates: Affi
           </label>
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="flex flex-col gap-1">
-              Commission rate
+              New conversion rate (% of service revenue)
               <input
-                value={form.commissionRate}
-                onChange={(event) => setForm({ ...form, commissionRate: event.target.value })}
+                value={tierCommissionRate(form.tier, form.id ? Number(form.commissionRate) : undefined)}
+                readOnly
                 className="rounded-2xl border border-[#3a3a3a] bg-[#212121] px-3 py-2 text-[#ececec]"
               />
             </label>
@@ -222,6 +257,7 @@ export default function AdminAffiliatesClient({ affiliates }: { affiliates: Affi
                 onChange={(event) => setForm({ ...form, status: event.target.value })}
                 className="rounded-2xl border border-[#3a3a3a] bg-[#212121] px-3 py-2 text-[#ececec]"
               >
+                <option value="active">Active</option>
                 <option value="pending_review">Pending review</option>
                 <option value="verified">Verified</option>
                 <option value="suspended">Suspended</option>
@@ -298,7 +334,7 @@ export default function AdminAffiliatesClient({ affiliates }: { affiliates: Affi
                     ...form,
                     status: "verified",
                     tier: "verified",
-                    commissionRate: "0.07",
+                    commissionRate: "0.125",
                   })
                 }
               >
@@ -312,7 +348,7 @@ export default function AdminAffiliatesClient({ affiliates }: { affiliates: Affi
                     ...form,
                     status: "verified",
                     tier: "elite",
-                    commissionRate: "0.08",
+                    commissionRate: "0.15",
                   })
                 }
               >
@@ -326,7 +362,7 @@ export default function AdminAffiliatesClient({ affiliates }: { affiliates: Affi
                     ...form,
                     status: "pending_review",
                     tier: "basic",
-                    commissionRate: "0.06",
+                    commissionRate: "0.10",
                   })
                 }
               >

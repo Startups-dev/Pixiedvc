@@ -4,6 +4,9 @@ import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { requireAdminEmail } from "@/lib/require-admin";
 import { sendAffiliatePayoutPaid } from "@/lib/affiliate-emails";
+import type { SupabaseClient } from "@supabase/supabase-js";
+
+type PayoutRunSummary = { id: string; period_start: string; period_end: string; status: string; created_at: string };
 
 function startOfDay(date: Date) {
   const copy = new Date(date);
@@ -30,7 +33,7 @@ function cleanText(value: unknown) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-async function findOverlappingRuns(client: any, rangeStartValue: string, rangeEndValue: string) {
+async function findOverlappingRuns(client: SupabaseClient, rangeStartValue: string, rangeEndValue: string) {
   const { data, error } = await client
     .from("affiliate_payout_runs")
     .select("id, period_start, period_end, status, created_at")
@@ -38,7 +41,7 @@ async function findOverlappingRuns(client: any, rangeStartValue: string, rangeEn
     .lte("period_start", rangeEndValue)
     .order("period_start", { ascending: true });
 
-  return { data: data ?? [], error };
+  return { data: (data ?? []) as PayoutRunSummary[], error };
 }
 
 async function getAdminContext() {
@@ -98,9 +101,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: existingRunsError.message }, { status: 400 });
   }
 
-  const exactMatch = existingRuns.find(
-    (run: any) => run.period_start === rangeStartValue && run.period_end === rangeEndValue,
-  );
+  const exactMatch = existingRuns.find((run) => run.period_start === rangeStartValue && run.period_end === rangeEndValue);
   if (exactMatch) {
     return NextResponse.json(
       { error: "A payout run for this period already exists.", existing_run: exactMatch },
@@ -133,6 +134,7 @@ export async function POST(request: Request) {
       "id, affiliate_id, booking_request_id, commission_amount_usd, booking_amount_usd, commission_rate, status, confirmed_at, payout_run_id",
     )
     .eq("status", "approved")
+    .eq("review_required", false)
     .is("payout_run_id", null)
     .not("confirmed_at", "is", null)
     .gte("confirmed_at", start.toISOString())
@@ -162,9 +164,7 @@ export async function POST(request: Request) {
   if (runError) {
     if (runError.code === "23505") {
       const { data: conflicts } = await findOverlappingRuns(client, rangeStartValue, rangeEndValue);
-      const exact = (conflicts ?? []).find(
-        (run: any) => run.period_start === rangeStartValue && run.period_end === rangeEndValue,
-      );
+      const exact = ((conflicts ?? []) as PayoutRunSummary[]).find((run) => run.period_start === rangeStartValue && run.period_end === rangeEndValue);
       return NextResponse.json(
         { error: "A payout run for this period already exists.", existing_run: exact ?? null },
         { status: 400 },

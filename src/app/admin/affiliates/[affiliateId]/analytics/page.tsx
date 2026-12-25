@@ -8,6 +8,7 @@ import {
   resolveAffiliateAnalyticsDateRange,
 } from "@/lib/affiliate-analytics";
 import AdminSubnav from "@/app/admin/AdminSubnav";
+import { commissionRateForAffiliate } from "@/lib/affiliate-commissions";
 
 export const dynamic = "force-dynamic";
 
@@ -212,8 +213,11 @@ export default async function AdminAffiliateAnalyticsDetailPage({
             </Link>
             <h1 className="text-3xl font-semibold text-slate-50">{detail.affiliate.display_name ?? "Affiliate"}</h1>
             <p className="max-w-3xl text-sm text-slate-400">
-              Status {detail.affiliate.status ?? "unknown"} · Tier {detail.affiliate.tier ?? "unknown"} · Commission{" "}
-              {formatRate(detail.affiliate.commission_rate)}
+              Status {detail.affiliate.status ?? "unknown"} · Tier {detail.affiliate.tier ?? "unknown"} · New conversion rate{" "}
+              {(() => {
+                const rate = commissionRateForAffiliate(detail.affiliate.tier, Number(detail.affiliate.commission_rate));
+                return rate == null ? "Rate under review" : `${formatRate(rate)} of service revenue`;
+              })()}
             </p>
             <p className="break-all text-sm text-[#d6b45a]">{detail.affiliate.referralUrl}</p>
           </div>

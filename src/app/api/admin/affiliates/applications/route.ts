@@ -164,11 +164,10 @@ export async function PATCH(request: Request) {
       error: "Affiliate approval is unavailable. Check the affiliate application auth-link migration and database schema cache before retrying.",
     }, { status: 503 });
   }
-
   const displayName = application.display_name?.trim() || application.email.split("@")[0] || "Affiliate";
   const tier = action === "approve_elite" ? "elite" : action === "approve_verified" ? "verified" : "basic";
   const affiliateStatus = "active";
-  const commissionRate = action === "approve_elite" ? 0.08 : action === "approve_verified" ? 0.07 : 0.06;
+  const commissionRate = action === "approve_elite" ? 0.15 : action === "approve_verified" ? 0.125 : 0.10;
 
   const affiliateLookup = await client
     .from("affiliates")

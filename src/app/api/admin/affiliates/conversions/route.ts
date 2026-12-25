@@ -40,6 +40,19 @@ export async function PATCH(request: Request) {
     );
   }
 
+  if (status === "approved") {
+    const { data: current, error: lookupError } = await client
+      .from("affiliate_conversions")
+      .select("id, review_required, service_revenue_usd, commission_amount_usd")
+      .eq("id", id)
+      .maybeSingle();
+    if (lookupError) return NextResponse.json({ error: lookupError.message }, { status: 400 });
+    if (!current) return NextResponse.json({ error: "Conversion not found." }, { status: 404 });
+    if (current.review_required || current.service_revenue_usd == null || current.commission_amount_usd == null) {
+      return NextResponse.json({ error: "This conversion requires financial review before approval." }, { status: 409 });
+    }
+  }
+
   const nowIso = new Date().toISOString();
   const update: Record<string, unknown> = {
     booking_amount_usd: booking_amount_usd ?? null,

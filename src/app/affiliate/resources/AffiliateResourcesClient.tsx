@@ -17,7 +17,7 @@ type AffiliateSummary = {
   displayName: string;
   slug: string;
   tier: string;
-  commissionRate: number;
+  commissionRate: number | null;
 };
 
 type ScriptTab = "short" | "instagram" | "tiktok" | "email" | "talking";
@@ -97,7 +97,7 @@ const TRACKING_RULES = [
   { title: "Attribution", body: "First referral wins and is not overwritten." },
   {
     title: "Commission",
-    body: "You earn 6–8% of HannaDVC net rental revenue on confirmed and completed stays.",
+    body: "You earn 10%, 12.5%, or 15% of HannaDVC service revenue on qualifying stays, depending on your partner tier.",
   },
   { title: "Payouts", body: "Paid monthly after completed stays." },
 ];
@@ -269,7 +269,7 @@ export default function AffiliateResourcesClient({
                   Everything you need to promote Deluxe Disney villa stays with HannaDVC.
                 </p>
                 <p className={`text-xs ${affiliateTextMuted}`}>
-                  {affiliate.displayName} · {affiliate.tier} · {(affiliate.commissionRate * 100).toFixed(0)}% commission
+                  {affiliate.displayName} · {affiliate.tier} · {affiliate.commissionRate == null ? "Rate under review" : `${Number.isInteger(affiliate.commissionRate * 100) ? (affiliate.commissionRate * 100).toFixed(0) : (affiliate.commissionRate * 100).toFixed(1)}% of service revenue`}
                 </p>
               </div>
 

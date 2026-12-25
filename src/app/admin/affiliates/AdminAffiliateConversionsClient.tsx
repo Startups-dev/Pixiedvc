@@ -6,7 +6,12 @@ export type AffiliateConversionRow = {
   id: string;
   status: string;
   booking_amount_usd: number | null;
-  commission_rate: number;
+  owner_payout_usd?: number | null;
+  owner_payout_source?: string | null;
+  service_revenue_usd?: number | null;
+  review_required?: boolean;
+  review_reason?: string | null;
+  commission_rate: number | null;
   commission_amount_usd: number | null;
   confirmed_at: string | null;
   created_at: string;
@@ -117,8 +122,19 @@ function ConversionRow({
               : new Date(conversion.created_at).toLocaleDateString()}
           </p>
           <p className="text-xs text-[#8e8ea0]">
-            Commission {Math.round(conversion.commission_rate * 100)}%
+            {conversion.review_required
+              ? "Financial review required"
+              : conversion.service_revenue_usd == null
+                ? `Recorded commission rate ${conversion.commission_rate == null ? "unavailable" : `${(conversion.commission_rate * 100).toFixed(Number.isInteger(conversion.commission_rate * 100) ? 0 : 1)}%`} · basis unavailable`
+                : conversion.commission_rate == null
+                  ? "Commission rate unavailable"
+                  : `Commission ${(conversion.commission_rate * 100).toFixed(Number.isInteger(conversion.commission_rate * 100) ? 0 : 1)}% of service revenue`}
           </p>
+          {conversion.review_required ? (
+            <p className="mt-1 max-w-xl text-xs text-amber-300">
+              {conversion.review_reason ?? "Financial inputs need review"}. This conversion cannot be approved or paid until re-evaluated.
+            </p>
+          ) : null}
           {conversion.reviewed_at ? (
             <p className="text-xs text-[#8e8ea0]">
               Reviewed {new Date(conversion.reviewed_at).toLocaleString()} by {conversion.reviewed_by ?? "admin"}
@@ -153,7 +169,7 @@ function ConversionRow({
             className="rounded-xl border border-[#3a3a3a] bg-[#2a2a2a] px-3 py-2 text-sm text-[#ececec]"
           >
             <option value="pending">Pending</option>
-            <option value="approved">Approved</option>
+            <option value="approved" disabled={Boolean(conversion.review_required)}>Approved</option>
             <option value="void">Void</option>
           </select>
         </label>
@@ -194,6 +210,14 @@ function ConversionRow({
         <p className="mt-2 text-xs text-[#8e8ea0]">
           Current commission: {formatCurrency(Number(conversion.commission_amount_usd))}
         </p>
+      ) : null}
+      {conversion.service_revenue_usd != null ? (
+        <p className="mt-1 text-xs text-[#8e8ea0]">
+          Service revenue: {formatCurrency(conversion.service_revenue_usd)}
+          {conversion.owner_payout_usd != null ? ` · Locked owner payout: ${formatCurrency(conversion.owner_payout_usd)}` : ""}
+        </p>
+      ) : conversion.review_required ? (
+        <p className="mt-1 text-xs text-amber-300">Service revenue unavailable; no commission is calculated.</p>
       ) : null}
     </div>
   );

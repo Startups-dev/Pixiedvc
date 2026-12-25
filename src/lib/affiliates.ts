@@ -1,6 +1,7 @@
 import { supabaseServer } from "@/lib/supabase-server";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { normalizeAffiliateSlug } from "@/lib/affiliate-referrals";
+import { commissionRateForAffiliate } from "@/lib/affiliate-commissions";
 
 export type AffiliateSummary = {
   id: string;
@@ -9,7 +10,7 @@ export type AffiliateSummary = {
   payoutEmail: string | null;
   slug: string;
   referralCode: string | null;
-  commissionRate: number;
+  commissionRate: number | null;
   status: string;
   tier: string;
   reviewNotes: string | null;
@@ -78,7 +79,7 @@ function mapAffiliateRow(row: AffiliateRow): AffiliateSummary {
     payoutEmail: row.payout_email ?? null,
     slug: row.slug,
     referralCode: row.referral_code ?? null,
-    commissionRate: Number(row.commission_rate ?? 0),
+    commissionRate: commissionRateForAffiliate(row.tier, row.commission_rate == null ? null : Number(row.commission_rate)),
     status: row.status,
     tier: row.tier ?? "basic",
     reviewNotes: row.review_notes ?? null,
@@ -397,7 +398,7 @@ export async function ensureAffiliateForApplicationUser(
     slug,
     status: "active",
     tier: "basic",
-    commission_rate: 0.06,
+    commission_rate: 0.10,
     website: application.website ?? null,
     social_links: socialLinks,
     traffic_estimate: application.traffic_estimate ?? null,
