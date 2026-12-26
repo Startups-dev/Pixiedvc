@@ -4,7 +4,7 @@ import crypto from "crypto";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getReadyStayGuestTotalCents } from "@/lib/ready-stays/test-pricing";
-import { isAdminOrPublicReadyStayRow } from "@/lib/ready-stays/visibility";
+import { isAdminOrPublicReadyStayRow, type ReadyStayVisibilityRow } from "@/lib/ready-stays/visibility";
 import { getCurrentUserAdminState } from "@/lib/admin";
 import { attachBookingAttribution } from "@/lib/booking-attribution";
 import { Card } from "@pixiedvc/design-system";
@@ -14,16 +14,20 @@ export default async function ReadyStayBookPage({
   params,
   searchParams,
 }: {
-  params: { id: string };
-  searchParams?: { lock?: string };
+  params: Promise<{ id: string }>;
+  searchParams?: Promise<{ lock?: string }>;
 }) {
+  const [{ id }, resolvedSearchParams] = await Promise.all([
+    params,
+    searchParams ?? Promise.resolve({ lock: undefined } as { lock?: string }),
+  ]);
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   if (!user) {
-    redirect(`/login?redirect=/ready-stays/${params.id}/book`);
+    redirect(`/login?redirect=/ready-stays/${id}/book`);
   }
 
   const { isAdmin } = await getCurrentUserAdminState(supabase);
@@ -41,21 +45,40 @@ export default async function ReadyStayBookPage({
   const { data: stay } = await adminClient
     .from("ready_stays")
     .select(
-      "id, status, owner_id, rental_id, resort_id, check_in, check_out, points, room_type, calculator_room_code, calculator_view_code, guest_price_per_point_cents, is_test_listing, is_visible_publicly, test_guest_total_cents, locked_until, lock_session_id, booking_request_id, slug, title, image_url, expires_at, verification_status, owner:profiles!ready_stays_owner_id_fkey(owners!owners_user_id_fkey(lifecycle_status))",
+      "id, status, owner_id, rental_id, resort_id, check_in, check_out, points, room_type, calculator_room_code, calculator_view_code, guest_price_per_point_cents, is_test_listing, is_visible_publicly, test_guest_total_cents, locked_until, lock_session_id, booking_request_id, sold_booking_request_id, slug, title, image_url, expires_at, verification_status, owner:profiles!ready_stays_owner_id_fkey(owners!owners_user_id_fkey(lifecycle_status))",
     )
-    .eq("id", params.id)
+    .eq("id", id)
     .in("status", ["active", "test"])
     .maybeSingle();
 
-  if (!stay || !isAdminOrPublicReadyStayRow(stay, isAdmin)) {
+  const now = new Date();
+  if (!stay) redirect("/ready-stays");
+  const lockedUntil = stay.locked_until ? new Date(stay.locked_until) : null;
+  const activeLock = Boolean(lockedUntil && lockedUntil > now && stay.lock_session_id);
+  const lockMatches = Boolean(activeLock && resolvedSearchParams.lock && resolvedSearchParams.lock === stay.lock_session_id);
+  const publicListingEligible = isAdminOrPublicReadyStayRow(stay as ReadyStayVisibilityRow, isAdmin);
+  let currentUserOwnsActiveLock = false;
+
+  // Public visibility normally rejects locked inventory. A lock holder may
+  // continue only after the server verifies an existing booking row belongs
+  // to this authenticated user and is linked from this exact Ready Stay.
+  if (!publicListingEligible && activeLock && stay.booking_request_id && stay.booking_request_id === stay.lock_session_id) {
+    const { data: lockBooking } = await adminClient
+      .from("booking_requests")
+      .select("id, renter_id")
+      .eq("id", stay.booking_request_id)
+      .maybeSingle();
+    currentUserOwnsActiveLock = Boolean(lockBooking?.id && lockBooking.renter_id === user.id);
+  }
+
+  const eligibleWithoutTemporaryLock = stay
+    ? isAdminOrPublicReadyStayRow({ ...(stay as ReadyStayVisibilityRow), locked_until: null }, isAdmin)
+    : false;
+  if (!eligibleWithoutTemporaryLock || stay.sold_booking_request_id || (!publicListingEligible && !currentUserOwnsActiveLock)) {
     redirect("/ready-stays");
   }
 
-  const now = new Date();
-  const lockedUntil = stay.locked_until ? new Date(stay.locked_until) : null;
-  const lockMatches = Boolean(searchParams?.lock && searchParams.lock === stay.lock_session_id);
-
-  if (lockedUntil && lockedUntil > now && stay.lock_session_id) {
+  if (activeLock && stay.lock_session_id) {
     if (lockMatches) {
       const { data: existingBooking } = await adminClient
         .from("booking_requests")
@@ -64,7 +87,7 @@ export default async function ReadyStayBookPage({
         .maybeSingle();
       if (existingBooking?.id && existingBooking.renter_id === user.id) {
         await attachBookingAttribution(existingBooking.id, { source: "ready_stay", client: adminClient });
-        redirect(`/ready-stays/${params.id}/book/package?lock=${encodeURIComponent(existingBooking.id)}`);
+      redirect(`/ready-stays/${id}/book/package?lock=${encodeURIComponent(existingBooking.id)}`);
       }
     }
     if (!lockMatches) {
@@ -76,7 +99,7 @@ export default async function ReadyStayBookPage({
           .maybeSingle();
         if (linkedBooking?.id && linkedBooking.renter_id === user.id) {
           await attachBookingAttribution(linkedBooking.id, { source: "ready_stay", client: adminClient });
-          redirect(`/ready-stays/${params.id}/book/package?lock=${encodeURIComponent(linkedBooking.id)}`);
+          redirect(`/ready-stays/${id}/book/package?lock=${encodeURIComponent(linkedBooking.id)}`);
         }
       }
       const { data: lockBooking } = await adminClient
@@ -86,15 +109,7 @@ export default async function ReadyStayBookPage({
         .maybeSingle();
       if (lockBooking?.id && lockBooking.renter_id === user.id) {
         await attachBookingAttribution(lockBooking.id, { source: "ready_stay", client: adminClient });
-        redirect(`/ready-stays/${params.id}/book?lock=${encodeURIComponent(stay.lock_session_id)}`);
-      }
-      if (!lockBooking?.id) {
-        await adminClient
-          .from("ready_stays")
-          .update({ locked_until: null, lock_session_id: null })
-          .eq("id", stay.id)
-          .eq("lock_session_id", stay.lock_session_id);
-        redirect(`/ready-stays/${params.id}/book`);
+        redirect(`/ready-stays/${id}/book?lock=${encodeURIComponent(stay.lock_session_id)}`);
       }
       return (
         <main className="mx-auto max-w-2xl px-6 py-12">
@@ -169,10 +184,6 @@ export default async function ReadyStayBookPage({
         </main>
       );
     }
-  }
-
-  if (!searchParams?.lock || searchParams.lock !== lockSessionId) {
-    redirect(`/ready-stays/${params.id}/book?lock=${encodeURIComponent(lockSessionId)}`);
   }
 
   const { data: profile } = await adminClient
@@ -295,9 +306,28 @@ export default async function ReadyStayBookPage({
     .eq("id", stay.id)
     .in("status", ["active", "test"]);
 
-  if (!searchParams?.lock || searchParams.lock !== bookingId) {
-    redirect(`/ready-stays/${params.id}/book?lock=${encodeURIComponent(bookingId)}`);
+  const { error: commissionTermsError } = await adminClient.rpc(
+    "snapshot_ready_stay_affiliate_commission_terms",
+    { p_booking_request_id: bookingId, p_ready_stay_id: stay.id },
+  );
+  if (commissionTermsError) {
+    console.error("[ready-stays/book] affiliate terms snapshot failed", {
+      readyStayId: stay.id,
+      bookingRequestId: bookingId,
+      code: commissionTermsError.code,
+    });
+    return (
+      <main className="mx-auto max-w-2xl px-6 py-12">
+        <Card className="rounded-2xl border border-amber-200 bg-white p-6 text-sm text-slate-700 shadow-sm">
+          We could not lock the commission terms for this booking yet. Please retry before continuing.
+        </Card>
+      </main>
+    );
   }
 
-  redirect(`/ready-stays/${params.id}/book/package?lock=${encodeURIComponent(bookingId)}`);
+  if (!resolvedSearchParams.lock || resolvedSearchParams.lock !== bookingId) {
+    redirect(`/ready-stays/${id}/book?lock=${encodeURIComponent(bookingId)}`);
+  }
+
+  redirect(`/ready-stays/${id}/book/package?lock=${encodeURIComponent(bookingId)}`);
 }

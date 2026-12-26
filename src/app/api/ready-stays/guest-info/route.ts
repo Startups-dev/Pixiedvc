@@ -6,7 +6,7 @@ import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getReadyStayGuestTotalCents } from "@/lib/ready-stays/test-pricing";
 import { getCurrentUserAdminState } from "@/lib/admin";
-import { isAdminOrPublicReadyStayRow } from "@/lib/ready-stays/visibility";
+import { isAdminOrPublicReadyStayRow, type ReadyStayVisibilityRow } from "@/lib/ready-stays/visibility";
 import { ensureGuestAgreementForBooking } from "@/server/contracts";
 import { attachBookingAttribution } from "@/lib/booking-attribution";
 
@@ -91,7 +91,7 @@ export async function POST(request: Request) {
     .in("status", ["active", "test"])
     .maybeSingle();
 
-  if (!stay || !isAdminOrPublicReadyStayRow(stay, isAdmin)) {
+  if (!stay || !isAdminOrPublicReadyStayRow(stay as ReadyStayVisibilityRow, isAdmin)) {
     return NextResponse.json({ error: "Ready Stay is no longer active." }, { status: 404 });
   }
 
@@ -205,7 +205,7 @@ export async function POST(request: Request) {
 
   await attachBookingAttribution(bookingId, { source: "guest_package", client: adminClient });
 
-  await adminClient
+  const { error: readyStayLockError } = await adminClient
     .from("ready_stays")
     .update({
       booking_request_id: bookingId,
@@ -214,6 +214,22 @@ export async function POST(request: Request) {
       updated_at: new Date().toISOString(),
     })
     .eq("id", readyStayId);
+  if (readyStayLockError) {
+    return NextResponse.json({ error: "Unable to preserve the booking's Ready Stay terms." }, { status: 503 });
+  }
+
+  const { error: commissionSnapshotError } = await adminClient.rpc(
+    "snapshot_ready_stay_affiliate_commission_terms",
+    { p_booking_request_id: bookingId, p_ready_stay_id: readyStayId },
+  );
+  if (commissionSnapshotError) {
+    console.error("[ready-stay-affiliate-terms] snapshot failed", {
+      bookingRequestId: bookingId,
+      readyStayId,
+      code: commissionSnapshotError.code,
+    });
+    return NextResponse.json({ error: "Unable to lock the affiliate commission terms. Please retry before payment." }, { status: 503 });
+  }
 
   await adminClient.from("booking_request_guests").delete().eq("booking_id", bookingId);
 

@@ -3,10 +3,10 @@
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { getReadyStayGuestTotalCents } from "@/lib/ready-stays/test-pricing";
-import { isAdminOrPublicReadyStayRow } from "@/lib/ready-stays/visibility";
 import { getCurrentUserAdminState } from "@/lib/admin";
 import { ensureGuestAgreementForBooking } from "@/server/contracts";
 import { attachBookingAttribution } from "@/lib/booking-attribution";
+import { canAuthenticatedUserContinueReadyStayBooking } from "@/lib/ready-stays/booking-access";
 
 export async function continueReadyStayToAgreement(input: {
   readyStayId: string;
@@ -28,39 +28,31 @@ export async function continueReadyStayToAgreement(input: {
   }
 
   const { isAdmin } = await getCurrentUserAdminState(supabase);
-  if (!isAdmin) {
-    const { data: visibleStay } = await supabase
-      .from("ready_stays")
-      .select("id")
-      .eq("id", input.readyStayId)
-      .in("status", ["active", "test"])
-      .maybeSingle();
-
-    if (!visibleStay) {
-      throw new Error("Ready Stay is no longer available.");
-    }
-  }
-
   const { data: stay } = await adminClient
     .from("ready_stays")
-    .select("id, owner_id, rental_id, resort_id, check_in, check_out, points, room_type, calculator_room_code, calculator_view_code, guest_price_per_point_cents, is_test_listing, is_visible_publicly, test_guest_total_cents, status, slug, title, image_url, expires_at, locked_until, verification_status, owner:profiles!ready_stays_owner_id_fkey(owners!owners_user_id_fkey(lifecycle_status))")
+    .select("id, owner_id, rental_id, resort_id, check_in, check_out, points, room_type, calculator_room_code, calculator_view_code, guest_price_per_point_cents, is_test_listing, is_visible_publicly, test_guest_total_cents, status, slug, title, image_url, expires_at, locked_until, verification_status, booking_request_id, lock_session_id, sold_booking_request_id, owner:profiles!ready_stays_owner_id_fkey(owners!owners_user_id_fkey(lifecycle_status))")
     .eq("id", input.readyStayId)
     .in("status", ["active", "test"])
     .maybeSingle();
-
-  if (!stay || !isAdminOrPublicReadyStayRow(stay, isAdmin)) {
-    throw new Error("Ready Stay is no longer available.");
-  }
 
   const { data: bookingRequest } = await adminClient
     .from("booking_requests")
     .select("id, renter_id")
     .eq("id", input.bookingId)
-    .eq("renter_id", user.id)
     .maybeSingle();
 
-  if (!bookingRequest) {
-    throw new Error("Booking package not found.");
+  if (!stay || !bookingRequest || bookingRequest.renter_id !== user.id) {
+    throw new Error("Ready Stay is no longer available.");
+  }
+
+  if (!canAuthenticatedUserContinueReadyStayBooking({
+    stay,
+    booking: bookingRequest,
+    authenticatedUserId: user.id,
+    suppliedLockId: input.lockSessionId,
+    isAdmin,
+  })) {
+    throw new Error("Ready Stay is no longer available.");
   }
 
   await adminClient
@@ -82,7 +74,7 @@ export async function continueReadyStayToAgreement(input: {
 
   await attachBookingAttribution(input.bookingId, { source: "guest_package", client: adminClient });
 
-  await adminClient
+  const { data: updatedStay, error: lockUpdateError } = await adminClient
     .from("ready_stays")
     .update({
       booking_request_id: input.bookingId,
@@ -91,7 +83,17 @@ export async function continueReadyStayToAgreement(input: {
       updated_at: new Date().toISOString(),
     })
     .eq("id", input.readyStayId)
-    .in("status", ["active", "test"]);
+    .in("status", ["active", "test"])
+    .eq("booking_request_id", input.bookingId)
+    .eq("lock_session_id", input.bookingId)
+    .is("sold_booking_request_id", null)
+    .gt("locked_until", new Date().toISOString())
+    .select("id")
+    .maybeSingle();
+
+  if (lockUpdateError || !updatedStay) {
+    throw new Error("Ready Stay reservation lock could not be confirmed. Please try again.");
+  }
 
   let { data: ownerRecord } = await adminClient
     .from("owners")

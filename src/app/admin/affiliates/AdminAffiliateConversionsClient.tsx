@@ -11,6 +11,14 @@ export type AffiliateConversionRow = {
   service_revenue_usd?: number | null;
   review_required?: boolean;
   review_reason?: string | null;
+  commission_method?: string | null;
+  fixed_commission_cents?: number | null;
+  commission_terms_snapshot?: Record<string, unknown> | null;
+  commission_check_in_verified_at?: string | null;
+  payout_hold_reason?: string | null;
+  payout_hold_set_at?: string | null;
+  payout_hold_resolution?: string | null;
+  payout_run_id?: string | null;
   commission_rate: number | null;
   commission_amount_usd: number | null;
   confirmed_at: string | null;
@@ -66,6 +74,19 @@ export default function AdminAffiliateConversionsClient({
     window.location.reload();
   }
 
+  async function handlePayoutHold(id: string, action: "set" | "clear", reason: string) {
+    setSavingId(id);
+    const response = await fetch("/api/admin/affiliates/conversions", {
+      method: "PATCH", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(action === "set"
+        ? { id, payout_hold_action: action, payout_hold_reason: reason }
+        : { id, payout_hold_action: action, payout_hold_resolution: reason }),
+    });
+    setSavingId(null);
+    if (!response.ok) { alert("Unable to update payout hold."); return; }
+    window.location.reload();
+  }
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
@@ -81,7 +102,7 @@ export default function AdminAffiliateConversionsClient({
           <p>No conversions yet.</p>
         ) : (
           conversions.map((conversion) => (
-            <ConversionRow key={conversion.id} conversion={conversion} onSave={handleSave} savingId={savingId} />
+            <ConversionRow key={conversion.id} conversion={conversion} onSave={handleSave} onPayoutHold={handlePayoutHold} savingId={savingId} />
           ))
         )}
       </div>
@@ -92,6 +113,7 @@ export default function AdminAffiliateConversionsClient({
 function ConversionRow({
   conversion,
   onSave,
+  onPayoutHold,
   savingId,
 }: {
   conversion: AffiliateConversionRow;
@@ -102,6 +124,7 @@ function ConversionRow({
     reviewNotes: string,
     voidReason: string,
   ) => void;
+  onPayoutHold: (id: string, action: "set" | "clear", reason: string) => void;
   savingId: string | null;
 }) {
   const [status, setStatus] = useState(conversion.status);
@@ -169,7 +192,7 @@ function ConversionRow({
             className="rounded-xl border border-[#3a3a3a] bg-[#2a2a2a] px-3 py-2 text-sm text-[#ececec]"
           >
             <option value="pending">Pending</option>
-            <option value="approved" disabled={Boolean(conversion.review_required)}>Approved</option>
+            <option value="approved" disabled={Boolean(conversion.review_required || conversion.payout_hold_reason || (conversion.commission_method === "fixed_ready_stay" && !conversion.commission_check_in_verified_at))}>Approved</option>
             <option value="void">Void</option>
           </select>
         </label>
@@ -211,6 +234,15 @@ function ConversionRow({
           Current commission: {formatCurrency(Number(conversion.commission_amount_usd))}
         </p>
       ) : null}
+      {conversion.commission_method === "fixed_ready_stay" ? (
+        <p className="mt-2 text-xs text-sky-200">
+          Fixed Ready Stay offer: {formatCurrency(Number(conversion.fixed_commission_cents ?? 0) / 100)}; replaces the tier percentage. Actual check-in: {conversion.commission_check_in_verified_at ? new Date(conversion.commission_check_in_verified_at).toLocaleString() : "not admin-verified"}.
+        </p>
+      ) : null}
+      {conversion.payout_hold_reason ? (
+        <p role="status" className="mt-2 text-xs text-amber-200">Payout hold: {conversion.payout_hold_reason}{conversion.payout_hold_set_at ? ` · set ${new Date(conversion.payout_hold_set_at).toLocaleString()}` : ""}</p>
+      ) : null}
+      <PayoutHoldControls conversion={conversion} saving={savingId === conversion.id} onSet={(reason) => onPayoutHold(conversion.id, "set", reason)} onClear={(resolution) => onPayoutHold(conversion.id, "clear", resolution)} />
       {conversion.service_revenue_usd != null ? (
         <p className="mt-1 text-xs text-[#8e8ea0]">
           Service revenue: {formatCurrency(conversion.service_revenue_usd)}
@@ -221,4 +253,26 @@ function ConversionRow({
       ) : null}
     </div>
   );
+}
+
+function PayoutHoldControls({ conversion, saving, onSet, onClear }: {
+  conversion: AffiliateConversionRow; saving: boolean; onSet: (reason: string) => void; onClear: (resolution: string) => void;
+}) {
+  const [reason, setReason] = useState("");
+  const [resolution, setResolution] = useState("");
+  if (conversion.status === "paid" || conversion.status === "void" || conversion.payout_run_id) return null;
+  return <div className="mt-3 grid gap-2 border-t border-[#3a3a3a] pt-3 sm:grid-cols-2">
+    {conversion.payout_hold_reason ? (
+      <label className="flex flex-col gap-1 text-xs text-[#8e8ea0]">Resolution note
+        <textarea value={resolution} onChange={(event) => setResolution(event.target.value)} className="min-h-16 rounded-xl border border-[#3a3a3a] bg-[#2a2a2a] px-3 py-2 text-sm text-[#ececec]" placeholder="Document why this hold is resolved" />
+        <button type="button" disabled={saving || !resolution.trim()} onClick={() => onClear(resolution.trim())} className="rounded-xl border border-emerald-500/30 px-3 py-2 text-xs font-semibold text-emerald-200 disabled:opacity-50">Clear hold with audit note</button>
+      </label>
+    ) : (
+      <label className="flex flex-col gap-1 text-xs text-[#8e8ea0]">Cancellation, refund, dispute, or other payout hold
+        <textarea value={reason} onChange={(event) => setReason(event.target.value)} className="min-h-16 rounded-xl border border-[#3a3a3a] bg-[#2a2a2a] px-3 py-2 text-sm text-[#ececec]" placeholder="Describe the unresolved issue" />
+        <button type="button" disabled={saving || !reason.trim()} onClick={() => onSet(reason.trim())} className="rounded-xl border border-amber-500/30 px-3 py-2 text-xs font-semibold text-amber-200 disabled:opacity-50">Place payout on hold</button>
+      </label>
+    )}
+    {conversion.payout_hold_resolution ? <p className="self-end text-xs text-[#8e8ea0]">Prior hold resolution recorded.</p> : null}
+  </div>;
 }

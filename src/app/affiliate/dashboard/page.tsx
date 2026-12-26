@@ -32,6 +32,9 @@ import {
 } from "@/lib/affiliates";
 import { buildAffiliateReferralUrl, getReferralBaseUrl } from "@/lib/affiliate-referrals";
 import { createSupabaseServerClient } from "@/lib/supabase-server";
+import { getSupabaseAdminClient } from "@/lib/supabase-admin";
+import { commissionRateForAffiliate } from "@/lib/affiliate-commissions";
+import { isPublicReadyStayRow, type ReadyStayVisibilityRow } from "@/lib/ready-stays/visibility";
 
 const dashboardCard =
   "rounded-[18px] border border-[#ECECE8] bg-white p-7 shadow-[0_1px_2px_rgba(16,34,74,0.025)]";
@@ -241,6 +244,23 @@ export default async function AffiliateDashboardPage() {
     getAffiliatePayoutSummary(affiliate.id),
     getAffiliatePayoutHistory(affiliate.id),
   ]);
+  const serviceRate = commissionRateForAffiliate(affiliate.tier, affiliate.commissionRate);
+  const adminClient = getSupabaseAdminClient();
+  let readyStayOffers: Array<{ id: string; title: string; resort: string; checkIn: string; checkOut: string; amount: number }> = [];
+  if (adminClient) {
+    const { data: offerRows, error: offerError } = await adminClient
+      .from("affiliate_ready_stay_commission_arrangements")
+      .select("id, ready_stay_id, currency, fixed_commission_cents, ready_stay:ready_stays(id, title, slug, image_url, check_in, check_out, status, verification_status, is_test_listing, is_visible_publicly, expires_at, locked_until, sold_booking_request_id, owner:profiles!ready_stays_owner_id_fkey(owners!owners_user_id_fkey(lifecycle_status)), resorts(name))")
+      .eq("affiliate_id", affiliate.id)
+      .eq("enabled", true);
+    if (offerError) console.error("[affiliate-dashboard] Ready Stay terms could not be loaded", { code: offerError.code });
+    else readyStayOffers = (offerRows ?? []).flatMap((row) => {
+      const stay = Array.isArray(row.ready_stay) ? row.ready_stay[0] : row.ready_stay;
+      if (!stay || row.currency !== "USD" || !isPublicReadyStayRow(stay as ReadyStayVisibilityRow)) return [];
+      const resort = Array.isArray(stay.resorts) ? stay.resorts[0] : stay.resorts;
+      return [{ id: row.ready_stay_id, title: stay.title ?? "Ready Stay", resort: resort?.name ?? "Ready Stay", checkIn: stay.check_in, checkOut: stay.check_out, amount: Number(row.fixed_commission_cents) / 100 }];
+    });
+  }
   const referralLink = buildAffiliateReferralUrl(getReferralBaseUrl(), affiliate.slug);
   const recentPayouts = payouts.slice(0, 6).reverse();
   const payoutAverage =
@@ -278,6 +298,7 @@ export default async function AffiliateDashboardPage() {
             <SidebarLink href="#performance" icon={<BarChart3 className="h-4 w-4" aria-hidden="true" />} label="Performance" />
             <SidebarLink href="#reservations" icon={<CalendarCheck className="h-4 w-4" aria-hidden="true" />} label="Reservations" />
             <SidebarLink href="#commissions" icon={<BadgeDollarSign className="h-4 w-4" aria-hidden="true" />} label="Commissions" />
+            <SidebarLink href="#commission-offers" icon={<BadgeDollarSign className="h-4 w-4" aria-hidden="true" />} label="Ready Stay offers" />
             <SidebarLink href="#payout-history" icon={<Wallet className="h-4 w-4" aria-hidden="true" />} label="Payouts" />
             <SidebarLink href="/affiliate/resources" icon={<Megaphone className="h-4 w-4" aria-hidden="true" />} label="Marketing Tools" />
             <SidebarLink href="/affiliate/guides" icon={<BookOpen className="h-4 w-4" aria-hidden="true" />} label="Resources" />
@@ -289,7 +310,7 @@ export default async function AffiliateDashboardPage() {
           <div className="mt-auto rounded-[12px] border border-[#C7A64E]/35 bg-[#10224A] p-4">
             <p className="text-xs font-semibold uppercase tracking-[0.24em] text-[#C7A64E]">Your Partner Tier</p>
             <p className="mt-3 text-lg font-semibold text-white">{formatLabel(affiliate.tier)}</p>
-            <p className="mt-1 text-sm text-[#CBD5E1]">{formatCommissionRate(affiliate.commissionRate)}</p>
+            <p className="mt-1 text-sm text-[#CBD5E1]">{formatCommissionRate(serviceRate)}</p>
           </div>
         </aside>
 
@@ -361,6 +382,21 @@ export default async function AffiliateDashboardPage() {
             <CalendarDays className="h-4 w-4 text-[#58657A]" aria-hidden="true" />
             <span>{formatShortDate(monthStart)} - {formatShortDate(monthEnd)}</span>
           </div>
+        </section>
+
+        <section id="commission-offers" className={dashboardCard}>
+          <p className={dashboardSmallText}>Affiliate commission terms</p>
+          <h2 className={`mt-2 ${dashboardSectionHeading}`}>Ready Stay offers</h2>
+          <p className={`mt-2 ${dashboardBodyText}`}>A fixed amount replaces your tier percentage only for this exact Ready Stay and only for a booking attributed to your affiliate account.</p>
+          {readyStayOffers.length ? <ul className="mt-5 grid gap-3 md:grid-cols-3">{readyStayOffers.map((offer) => <li key={offer.id} className="rounded-[14px] border border-[#E7E7E4] bg-white p-4">
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#7A8494]">{offer.resort}</p>
+            <p className="mt-1 text-sm font-semibold text-[#10224A]">{offer.title}</p>
+            <p className="mt-2 text-xs text-[#58657A]">{offer.checkIn} – {offer.checkOut}</p>
+            <p className="mt-3 font-display text-2xl text-[#10224A]">US${offer.amount.toFixed(2)}</p>
+            <p className="text-xs leading-5 text-[#58657A]">after verified actual check-in, when the booking is paid and no review hold remains. Admin approval is required before payout.</p>
+            <Link href={`/ready-stays/${offer.id}`} className="mt-3 inline-flex text-sm font-semibold text-[#10224A] underline underline-offset-4">View stay</Link>
+          </li>)}</ul> : <p className="mt-4 text-sm text-[#7A8494]">No active fixed Ready Stay offers. Your standard rate is {formatCommissionRate(serviceRate)}.</p>}
+          <p className="mt-4 text-xs text-[#7A8494]">Other eligible bookings use {formatCommissionRate(serviceRate)}.</p>
         </section>
 
         <section aria-label="Dashboard summary" className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -582,7 +618,7 @@ export default async function AffiliateDashboardPage() {
               </div>
               <div className="flex items-center justify-between gap-4">
                 <span>Commission rate</span>
-                <span className="font-semibold text-[#10224A]">{formatCommissionRate(affiliate.commissionRate)}</span>
+                <span className="font-semibold text-[#10224A]">{formatCommissionRate(serviceRate)}</span>
               </div>
             </div>
             <p className="mt-5 rounded-[14px] border border-[#ECECE8] bg-white p-4 text-[14px] leading-6 text-[#58657A]">

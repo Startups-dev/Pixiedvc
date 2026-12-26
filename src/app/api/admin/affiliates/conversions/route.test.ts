@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
-  current: { id: "conversion-1", review_required: true, service_revenue_usd: null, commission_amount_usd: null } as Record<string, unknown>,
+  current: { id: "conversion-1", booking_request_id: "booking-1", review_required: true, service_revenue_usd: null, commission_amount_usd: null } as Record<string, unknown>,
   updateCalls: 0,
 }));
 
@@ -39,7 +39,7 @@ function request(status: string) {
 
 describe("affiliate conversion approval review guard", () => {
   beforeEach(() => {
-    state.current = { id: "conversion-1", review_required: true, service_revenue_usd: null, commission_amount_usd: null };
+    state.current = { id: "conversion-1", booking_request_id: "booking-1", review_required: true, service_revenue_usd: null, commission_amount_usd: null };
     state.updateCalls = 0;
   });
 
@@ -54,5 +54,19 @@ describe("affiliate conversion approval review guard", () => {
     const response = await PATCH(request("approved"));
     expect(response.status).toBe(200);
     expect(state.updateCalls).toBe(1);
+  });
+
+  it("blocks a fixed Ready Stay commission until an admin has verified actual check-in", async () => {
+    state.current = { id: "conversion-1", booking_request_id: "booking-1", review_required: false, service_revenue_usd: 240, commission_amount_usd: 60, commission_method: "fixed_ready_stay", commission_check_in_verified_at: null, payout_hold_reason: null };
+    const response = await PATCH(request("approved"));
+    expect(response.status).toBe(409);
+    expect(state.updateCalls).toBe(0);
+  });
+
+  it("blocks a fixed Ready Stay commission while a refund or dispute hold is unresolved", async () => {
+    state.current = { id: "conversion-1", booking_request_id: "booking-1", review_required: false, service_revenue_usd: 240, commission_amount_usd: 60, commission_method: "fixed_ready_stay", commission_check_in_verified_at: "2027-01-18T15:00:00.000Z", payout_hold_reason: "dispute review" };
+    const response = await PATCH(request("approved"));
+    expect(response.status).toBe(409);
+    expect(state.updateCalls).toBe(0);
   });
 });

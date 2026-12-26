@@ -7,6 +7,7 @@ import AdminAffiliatesClient, { type AffiliateRow } from "@/app/admin/affiliates
 import AdminAffiliateConversionsClient, {
   type AffiliateConversionRow,
 } from "@/app/admin/affiliates/AdminAffiliateConversionsClient";
+import AdminReadyStayArrangementsClient from "@/app/admin/affiliates/AdminReadyStayArrangementsClient";
 
 export default async function AdminAffiliatesPage() {
   await requireAdminUser("/admin/affiliates");
@@ -34,7 +35,7 @@ export default async function AdminAffiliatesPage() {
   const { data: conversions } = await supabase
     .from("affiliate_conversions")
     .select(
-      "id, status, booking_amount_usd, owner_payout_usd, owner_payout_source, service_revenue_usd, review_required, review_reason, commission_rate, commission_amount_usd, confirmed_at, created_at, reviewed_by, reviewed_at, review_notes, voided_by, voided_at, void_reason, affiliate:affiliates(display_name)",
+      "id, status, booking_amount_usd, owner_payout_usd, owner_payout_source, service_revenue_usd, review_required, review_reason, commission_rate, commission_amount_usd, commission_method, fixed_commission_cents, commission_terms_snapshot, commission_check_in_verified_at, payout_hold_reason, payout_hold_set_at, payout_hold_resolution, payout_run_id, confirmed_at, created_at, reviewed_by, reviewed_at, review_notes, voided_by, voided_at, void_reason, affiliate:affiliates(display_name)",
     )
     .order("review_required", { ascending: false })
     .order("created_at", { ascending: false })
@@ -85,6 +86,9 @@ export default async function AdminAffiliatesPage() {
 
         <Card surface="dark" className="border border-[#3a3a3a] bg-[#2f2f2f]">
           <AdminAffiliatesClient affiliates={(data ?? []) as AffiliateRow[]} />
+          <div className="mt-8">
+            <AdminReadyStayArrangementsClient affiliates={(data ?? []).map((row) => ({ id: row.id, display_name: row.display_name, status: row.status }))} />
+          </div>
         </Card>
 
         <Card surface="dark" className="border border-[#3a3a3a] bg-[#2f2f2f]">

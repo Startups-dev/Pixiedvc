@@ -16,7 +16,11 @@ function fixture(overrides: {
   rentalAmount?: number | null;
   matchOwner?: number | null;
   matchId?: string | null;
+  matchBooking?: string | null;
   rentalBooking?: string | null;
+  readyStay?: Row | null;
+  termsSnapshot?: Row | null;
+  paymentStatus?: string;
   existing?: Row | null;
 } = {}) {
   const bookingId = "booking-1";
@@ -36,9 +40,10 @@ function fixture(overrides: {
       deposit_due: 0,
       deposit_paid: 0,
       status: overrides.source === "ready_stay_transfer" ? "transferred" : "confirmed",
-      payment_status: "paid",
+      payment_status: overrides.paymentStatus ?? "paid",
       owner_transfer_confirmed_at: "2026-12-01T00:00:00.000Z",
       disney_confirmation_number: "DVC-TEST-1",
+      affiliate_commission_terms_snapshot: overrides.termsSnapshot ?? null,
     },
     affiliate: { id: "affiliate-1", status: "active", tier: overrides.tier ?? "elite", commission_rate: overrides.storedRate ?? 0.08 },
     rental: {
@@ -51,6 +56,7 @@ function fixture(overrides: {
       rental_amount_cents: overrides.rentalAmount === undefined ? 120000 : overrides.rentalAmount,
     },
     match: { id: overrides.matchId ?? "match-1", booking_id: overrides.matchBooking ?? bookingId, owner_total_cents: overrides.matchOwner === undefined ? 120000 : overrides.matchOwner },
+    ready_stay: overrides.readyStay ?? (overrides.source === "ready_stay_transfer" ? { id: "ready-stay-1", rental_id: "rental-1", booking_request_id: bookingId, sold_booking_request_id: bookingId } : null),
     existing: overrides.existing ?? null,
   };
   const writes: Array<{ table: string; operation: string; value: Row }> = [];
@@ -78,6 +84,8 @@ function fixture(overrides: {
           if (table === "rentals") return { data: data.rental, error: null };
           if (table === "booking_matches") return { data: data.match, error: null };
           if (table === "affiliate_conversions") return { data: conversions.row, error: null };
+          if (table === "rental_milestones") return { data: null, error: null };
+          if (table === "ready_stays") return { data: data.ready_stay, error: null };
           return { data: null, error: null };
         },
         single: async () => {
@@ -91,6 +99,8 @@ function fixture(overrides: {
         },
         then: (resolve: (result: unknown) => unknown) => {
           if (table === "rental_milestones") return Promise.resolve({ data: [], error: null }).then(resolve);
+          if (table === "ready_stays") return Promise.resolve({ data: data.ready_stay ? [data.ready_stay] : [], error: null }).then(resolve);
+          if (table === "payments" || table === "transactions") return Promise.resolve({ data: [], error: null }).then(resolve);
           if (operation === "update") {
             writes.push({ table, operation, value: payload });
             if (table === "affiliate_conversions" && conversions.row) Object.assign(conversions.row, payload);
@@ -112,8 +122,35 @@ describe("affiliate conversion writer service-revenue basis", () => {
     expect(f.writes[0].value).toMatchObject({ booking_amount_usd: 1440, owner_payout_usd: 1200, owner_payout_source: "rentals.owner_total_cents", service_revenue_usd: 240, commission_rate: 0.15, commission_amount_usd: 36, review_required: false });
   });
 
+  it("uses the snapshotted fixed offer for the exact attributed Ready Stay without stacking the tier rate", async () => {
+    const terms = { kind: "fixed_ready_stay", arrangement_id: "11111111-1111-4111-8111-111111111111", affiliate_id: "affiliate-1", ready_stay_id: "ready-stay-1", currency: "USD", fixed_commission_cents: 6000, payout_milestone: "actual_check_in", snapshotted_at: "2026-12-25T00:00:00.000Z" };
+    const f = fixture({ source: "ready_stay_transfer", tier: "elite", storedRate: 0.08, guest: 144000, rentalOwner: 120000, termsSnapshot: terms });
+    const result = await ensureAffiliateConversionForBooking({ bookingRequestId: "booking-1", source: "ready_stay_transfer", rentalId: "rental-1", client: f.client as never });
+    expect(result).toMatchObject({ created: true, eligible: true });
+    expect(f.writes[0].value).toMatchObject({ commission_method: "fixed_ready_stay", fixed_commission_cents: 6000, commission_rate: null, commission_amount_usd: 60, commission_terms_snapshot: terms, commission_check_in_verified_at: null });
+  });
+
+  it("does not create a payable conversion while the Ready Stay payment is incomplete", async () => {
+    const terms = { kind: "fixed_ready_stay", arrangement_id: "11111111-1111-4111-8111-111111111111", affiliate_id: "affiliate-1", ready_stay_id: "ready-stay-1", currency: "USD", fixed_commission_cents: 6000, payout_milestone: "actual_check_in" };
+    const f = fixture({ source: "ready_stay_transfer", termsSnapshot: terms, paymentStatus: "pending" });
+    const result = await ensureAffiliateConversionForBooking({ bookingRequestId: "booking-1", source: "ready_stay_transfer", rentalId: "rental-1", client: f.client as never });
+    expect(result).toMatchObject({ created: false, eligible: false, reason: "ready_stay_not_paid" });
+    expect(f.writes).toHaveLength(0);
+  });
+
+  it("keeps the tier rate for another listing and refuses an offer snapshotted for a different affiliate", async () => {
+    const standard = fixture({ source: "ready_stay_transfer", tier: "elite", guest: 144000, rentalOwner: 120000 });
+    await ensureAffiliateConversionForBooking({ bookingRequestId: "booking-1", source: "ready_stay_transfer", rentalId: "rental-1", client: standard.client as never });
+    expect(standard.writes[0].value).toMatchObject({ commission_method: "service_revenue_percentage", commission_rate: 0.15, commission_amount_usd: 36 });
+
+    const wrongAffiliate = fixture({ source: "ready_stay_transfer", termsSnapshot: { kind: "fixed_ready_stay", arrangement_id: "11111111-1111-4111-8111-111111111111", affiliate_id: "affiliate-other", ready_stay_id: "ready-stay-1", currency: "USD", fixed_commission_cents: 6000, payout_milestone: "actual_check_in" } });
+    const held = await ensureAffiliateConversionForBooking({ bookingRequestId: "booking-1", source: "ready_stay_transfer", rentalId: "rental-1", client: wrongAffiliate.client as never });
+    expect(held).toMatchObject({ eligible: false, reason: "ready_stay_commission_snapshot_invalid" });
+    expect(wrongAffiliate.writes[0].value).toMatchObject({ review_required: true });
+  });
+
   it("uses the committed guest_total_cents only when no final snapshot exists", async () => {
-    const f = fixture({ tier: "elite", finalSnapshot: false, guestTotal: 360000, rentalOwner: 272500, rentalAmount: 272500 });
+    const f = fixture({ tier: "elite", finalSnapshot: false, guestTotal: 360000, rentalOwner: 272500, rentalAmount: 272500, matchId: "match-1", matchOwner: 272500 });
     const result = await ensureAffiliateConversionForBooking({ bookingRequestId: "booking-1", source: "owner_match_confirmation", rentalId: "rental-1", client: f.client as never });
     expect(result.created).toBe(true);
     expect(f.writes[0].value).toMatchObject({ booking_amount_usd: 3600, booking_amount_source: "guest_total_cents", service_revenue_usd: 875, commission_amount_usd: 131.25 });
@@ -169,7 +206,7 @@ describe("affiliate conversion writer service-revenue basis", () => {
   });
 
   it("holds missing final amount and unknown tier persistently", async () => {
-    for (const [overrides, reason] of [[{ guest: null, guestTotal: null }, "final_guest_accommodation_amount_missing"], [{ tier: "custom" }, "affiliate_tier_or_rate_override_requires_review"], [{ tier: "elite", storedRate: 0.12 }, "affiliate_tier_or_rate_override_requires_review"]] as const) {
+    for (const [overrides, reason] of [[{ guest: null, guestTotal: null, matchId: "match-1", matchOwner: 120000 }, "final_guest_accommodation_amount_missing"], [{ tier: "custom", matchId: "match-1", matchOwner: 120000 }, "affiliate_tier_or_rate_override_requires_review"], [{ tier: "elite", storedRate: 0.12, matchId: "match-1", matchOwner: 120000 }, "affiliate_tier_or_rate_override_requires_review"]] as const) {
       const f = fixture(overrides);
       const result = await ensureAffiliateConversionForBooking({ bookingRequestId: "booking-1", source: "owner_match_confirmation", rentalId: "rental-1", client: f.client as never });
       expect(result.eligible).toBe(false);
@@ -178,7 +215,7 @@ describe("affiliate conversion writer service-revenue basis", () => {
   });
 
   it("persists a missing owner payout and repeated evaluation keeps one review conversion", async () => {
-    const f = fixture({ tier: "elite", rentalOwner: null, rentalAmount: null, matchId: null });
+    const f = fixture({ tier: "elite", rentalOwner: null, rentalAmount: null, matchId: "match-1", matchOwner: null });
     const first = await ensureAffiliateConversionForBooking({ bookingRequestId: "booking-1", source: "owner_match_confirmation", rentalId: "rental-1", client: f.client as never });
     const second = await ensureAffiliateConversionForBooking({ bookingRequestId: "booking-1", source: "owner_match_confirmation", rentalId: "rental-1", client: f.client as never });
     expect(first).toMatchObject({ created: true, eligible: false, reason: "owner_payout_missing" });

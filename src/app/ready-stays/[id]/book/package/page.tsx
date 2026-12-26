@@ -6,41 +6,43 @@ import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { isAdminOrPublicReadyStayRow } from "@/lib/ready-stays/visibility";
 
 type ReadyStayPackagePageProps = {
-  params: { id: string };
-  searchParams?: { lock?: string };
+  params: Promise<{ id: string }>;
+  searchParams?: Promise<{ lock?: string }>;
 };
 
 export default async function ReadyStayPackagePage({
   params,
   searchParams,
 }: ReadyStayPackagePageProps) {
+  const [{ id }, resolvedSearchParams] = await Promise.all([
+    params,
+    searchParams ?? Promise.resolve({ lock: undefined } as { lock?: string }),
+  ]);
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   if (!user) {
-    redirect(`/login?redirect=/ready-stays/${params.id}/book`);
+    redirect(`/login?redirect=/ready-stays/${id}/book`);
   }
 
-  const lockId = searchParams?.lock ?? "";
+  const lockId = resolvedSearchParams.lock ?? "";
 
   const { isAdmin } = await getCurrentUserAdminState(supabase);
   const adminClient = getSupabaseAdminClient();
   if (!adminClient) {
-    redirect(`/ready-stays/${params.id}/book`);
+    redirect(`/ready-stays/${id}/book`);
   }
 
   const { data: stay } = await adminClient
     .from("ready_stays")
-    .select("id, status, owner_id, rental_id, booking_request_id, lock_session_id, check_out, expires_at, locked_until, verification_status, is_visible_publicly, slug, title, image_url, owner:profiles!ready_stays_owner_id_fkey(owners!owners_user_id_fkey(lifecycle_status))")
-    .eq("id", params.id)
+    .select("id, status, owner_id, rental_id, booking_request_id, sold_booking_request_id, lock_session_id, check_out, expires_at, locked_until, verification_status, is_visible_publicly, slug, title, image_url, owner:profiles!ready_stays_owner_id_fkey(owners!owners_user_id_fkey(lifecycle_status))")
+    .eq("id", id)
     .in("status", ["active", "test"])
     .maybeSingle();
 
-  if (!stay || !isAdminOrPublicReadyStayRow(stay, isAdmin)) {
-    redirect(`/ready-stays/${params.id}/book`);
-  }
+  if (!stay) redirect(`/ready-stays/${id}/book`);
 
   const bookingIdCandidate = lockId || stay.booking_request_id || stay.lock_session_id || "";
   let { data: bookingRequest } = await adminClient
@@ -65,7 +67,19 @@ export default async function ReadyStayPackagePage({
   }
 
   if (!bookingRequest) {
-    redirect(`/ready-stays/${params.id}/book`);
+    redirect(`/ready-stays/${id}/book`);
+  }
+
+  const publicListingEligible = stay ? isAdminOrPublicReadyStayRow(stay as Parameters<typeof isAdminOrPublicReadyStayRow>[0], isAdmin) : false;
+  const eligibleWithoutLock = stay
+    ? isAdminOrPublicReadyStayRow({ ...(stay as Parameters<typeof isAdminOrPublicReadyStayRow>[0]), locked_until: null }, isAdmin)
+    : false;
+  const lockedByThisBooking = Boolean(
+    stay?.locked_until && Date.parse(stay.locked_until) > Date.now() &&
+    stay.booking_request_id === bookingRequest.id && stay.lock_session_id === bookingRequest.id,
+  );
+  if (!stay || !eligibleWithoutLock || stay.sold_booking_request_id || (!publicListingEligible && !lockedByThisBooking)) {
+    redirect(`/ready-stays/${id}/book`);
   }
 
   const { data: resort } = await adminClient
@@ -94,7 +108,7 @@ export default async function ReadyStayPackagePage({
         <p className="mt-1 text-sm text-slate-500">Review this reserved stay before continuing to agreement.</p>
       </div>
       <div className="space-y-6 rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
-        <form action={`/ready-stays/${params.id}/book/package/details`} method="get" className="space-y-6">
+        <form action={`/ready-stays/${id}/book/package/details`} method="get" className="space-y-6">
           <input type="hidden" name="lock" value={bookingRequest.id} />
 
           <div className="grid gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">

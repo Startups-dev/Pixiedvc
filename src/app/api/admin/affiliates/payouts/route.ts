@@ -4,6 +4,7 @@ import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { requireAdminEmail } from "@/lib/require-admin";
 import { sendAffiliatePayoutPaid } from "@/lib/affiliate-emails";
+import { getAffiliateCommissionPayoutHoldReason } from "@/lib/affiliate-conversions";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
 type PayoutRunSummary = { id: string; period_start: string; period_end: string; status: string; created_at: string };
@@ -126,12 +127,16 @@ export async function POST(request: Request) {
     status: string | null;
     confirmed_at: string | null;
     payout_run_id: string | null;
+    commission_method: string | null;
+    commission_check_in_verified_at: string | null;
+    payout_hold_reason: string | null;
+    review_required: boolean;
   };
 
   const { data: conversions, error: conversionError } = await client
     .from("affiliate_conversions")
     .select(
-      "id, affiliate_id, booking_request_id, commission_amount_usd, booking_amount_usd, commission_rate, status, confirmed_at, payout_run_id",
+      "id, affiliate_id, booking_request_id, commission_amount_usd, booking_amount_usd, commission_rate, status, confirmed_at, payout_run_id, commission_method, commission_check_in_verified_at, payout_hold_reason, review_required",
     )
     .eq("status", "approved")
     .eq("review_required", false)
@@ -144,10 +149,22 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: conversionError.message }, { status: 400 });
   }
 
-  const eligible = ((conversions ?? []) as EligibleConversion[]).filter((row) => {
+  const eligible: EligibleConversion[] = [];
+  for (const row of (conversions ?? []) as EligibleConversion[]) {
     const commission = asPositiveNumber(row.commission_amount_usd);
-    return Boolean(commission);
-  });
+    if (!commission || row.review_required || row.payout_hold_reason) continue;
+    if (row.commission_method === "fixed_ready_stay") {
+      if (!row.commission_check_in_verified_at) continue;
+      const risk = await getAffiliateCommissionPayoutHoldReason(client, row.booking_request_id);
+      if (risk) {
+        await client.from("affiliate_conversions").update({
+          status: "pending", payout_hold_reason: risk, payout_hold_set_at: new Date().toISOString(),
+        }).eq("id", row.id).is("payout_run_id", null);
+        continue;
+      }
+    }
+    eligible.push(row);
+  }
 
   const { data: payoutRun, error: runError } = await client
     .from("affiliate_payout_runs")

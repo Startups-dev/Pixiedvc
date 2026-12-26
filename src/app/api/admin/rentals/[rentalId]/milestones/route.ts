@@ -1,18 +1,17 @@
 import { NextRequest, NextResponse } from "next/server";
-import { cookies } from "next/headers";
 
 import { createSupabaseServerClient } from "@/lib/supabase-server";
 import { emailIsAllowedForAdmin } from "@/lib/admin-emails";
 import { getSupabaseAdminClient } from "@/lib/supabase-admin";
 import { calculatePayoutAmountCents, getPayoutStageForMilestone } from "@/lib/owner-portal";
 import { maybeEnrollOwnerRewardsForRental, recordOwnerCompletedRental } from "@/lib/owner-rewards";
+import { getAffiliateCommissionPayoutHoldReason } from "@/lib/affiliate-conversions";
 
 export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ rentalId: string }> },
 ) {
   const { rentalId } = await params;
-  const cookieStore = await cookies();
   const authClient = await createSupabaseServerClient();
   const {
     data: { user },
@@ -23,17 +22,20 @@ export async function POST(
   }
 
   const payload = await request.json();
-  const { code, status, occurred_at } = payload ?? {};
+  const { code, status, occurred_at, evidence_note } = payload ?? {};
 
   if (!code || !status) {
     return NextResponse.json({ error: "Missing milestone details" }, { status: 400 });
+  }
+  if (code === "check_in" && status === "completed" && (typeof evidence_note !== "string" || evidence_note.trim().length < 8)) {
+    return NextResponse.json({ error: "Add an admin note identifying the source of actual guest check-in verification." }, { status: 400 });
   }
 
   const client = getSupabaseAdminClient() ?? authClient;
 
   const { data: rental } = await client
     .from("rentals")
-    .select("id, owner_user_id, rental_amount_cents")
+    .select("id, owner_user_id, owner_id, points_required, rental_amount_cents, match_id")
     .eq("id", rentalId)
     .maybeSingle();
 
@@ -43,12 +45,24 @@ export async function POST(
 
   const { data: existingMilestone } = await client
     .from("rental_milestones")
-    .select("status")
+    .select("status, meta")
     .eq("rental_id", rentalId)
     .eq("code", code)
     .maybeSingle();
 
   const wasCompleted = existingMilestone?.status === "completed";
+
+  const checkedAt = code === "check_in" && status === "completed" ? new Date().toISOString() : occurred_at ?? new Date().toISOString();
+  const oldMeta = existingMilestone?.meta && typeof existingMilestone.meta === "object" && !Array.isArray(existingMilestone.meta)
+    ? existingMilestone.meta as Record<string, unknown> : {};
+  const meta = code === "check_in" && status === "completed" ? {
+    ...oldMeta,
+    affiliate_checkin_verification: {
+      verified_by: user.id,
+      verified_at: checkedAt,
+      evidence_note: evidence_note.trim().slice(0, 1000),
+    },
+  } : oldMeta;
 
   const { error } = await client
     .from("rental_milestones")
@@ -56,13 +70,44 @@ export async function POST(
       rental_id: rentalId,
       code,
       status,
-      occurred_at: occurred_at ?? new Date().toISOString(),
+      occurred_at: checkedAt,
+      meta,
     })
     .eq("rental_id", rentalId)
     .eq("code", code);
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 400 });
+  }
+
+  if (code === "check_in" && status === "completed") {
+    let bookingId: string | null = null;
+    if (typeof rental.match_id === "string") {
+      const { data: match } = await client.from("booking_matches").select("booking_id").eq("id", rental.match_id).maybeSingle();
+      bookingId = match?.booking_id ?? null;
+    }
+    if (!bookingId) {
+      const { data: readyStay } = await client.from("ready_stays").select("booking_request_id, sold_booking_request_id")
+        .eq("rental_id", rentalId).limit(2).maybeSingle();
+      bookingId = readyStay?.sold_booking_request_id ?? readyStay?.booking_request_id ?? null;
+    }
+    if (bookingId) {
+      const holdReason = await getAffiliateCommissionPayoutHoldReason(client, bookingId);
+      if (holdReason === "guest_payment_not_fully_paid") {
+        // The attestation remains recorded. The writer can recognize it if a
+        // paid Ready Stay conversion is created later; it is not payable now.
+      } else if (holdReason) {
+        await client.from("affiliate_conversions").update({
+          status: "pending", payout_hold_reason: holdReason,
+          payout_hold_set_by: user.id, payout_hold_set_at: new Date().toISOString(),
+        }).eq("booking_request_id", bookingId).eq("commission_method", "fixed_ready_stay").is("payout_run_id", null);
+      } else {
+        await client.from("affiliate_conversions").update({
+          commission_check_in_verified_at: checkedAt,
+          commission_check_in_verified_by: user.id,
+        }).eq("booking_request_id", bookingId).eq("commission_method", "fixed_ready_stay").is("payout_run_id", null);
+      }
+    }
   }
 
   if (status === "completed") {
@@ -103,10 +148,7 @@ export async function POST(
 
       if (enrollError) {
         console.error("[owner-rewards] enrollment failed", {
-          code: enrollError.code,
           message: enrollError.message,
-          details: enrollError.details,
-          hint: enrollError.hint,
           rental_id: rentalId,
         });
       }
@@ -122,10 +164,7 @@ export async function POST(
 
           if (statsError) {
             console.error("[owner-rewards] failed to update stats", {
-              code: statsError.code,
               message: statsError.message,
-              details: statsError.details,
-              hint: statsError.hint,
               rental_id: rentalId,
               owner_id: rental.owner_id,
             });

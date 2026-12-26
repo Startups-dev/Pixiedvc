@@ -66,6 +66,8 @@ type BookingRow = {
   payment_status?: string | null;
   owner_transfer_confirmed_at?: string | null;
   disney_confirmation_number?: string | null;
+  affiliate_commission_terms_snapshot?: Record<string, unknown> | null;
+  affiliate_commission_terms_snapshotted_at?: string | null;
 };
 
 type AffiliateRow = {
@@ -96,6 +98,11 @@ type ExistingConversionRow = {
   review_required?: boolean | null;
   review_reason?: string | null;
   payout_run_id?: string | null;
+  commission_method?: string | null;
+  commission_terms_snapshot?: Record<string, unknown> | null;
+  fixed_commission_cents?: number | null;
+  commission_check_in_verified_at?: string | null;
+  payout_hold_reason?: string | null;
 };
 
 const BLOCKED_AFFILIATE_STATUSES = new Set([
@@ -276,6 +283,62 @@ async function getRentalForBooking({
     .maybeSingle();
 
   return (byMatch.data as Record<string, unknown> | null) ?? null;
+}
+
+async function getReadyStayForBooking(client: SupabaseClient, bookingRequestId: string) {
+  const { data, error } = await client.from('ready_stays')
+    .select('id, rental_id')
+    .or(`booking_request_id.eq.${bookingRequestId},sold_booking_request_id.eq.${bookingRequestId}`)
+    .limit(2);
+  if (error) return { stay: null, reason: 'ready_stay_lookup_failed' as const };
+  if (!Array.isArray(data) || data.length === 0) return { stay: null, reason: null };
+  if (data.length !== 1) return { stay: null, reason: 'ready_stay_link_ambiguous' as const };
+  return { stay: data[0] as { id: string; rental_id: string | null }, reason: null };
+}
+
+function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
+
+function readReadyStayCommissionTerms(value: unknown, affiliateId: string, readyStayId: string) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (row.affiliate_id !== affiliateId || row.ready_stay_id !== readyStayId) return null;
+  if (row.kind === 'fixed_ready_stay' && row.currency === 'USD' && isUuid(row.arrangement_id) && Number.isSafeInteger(row.fixed_commission_cents) && Number(row.fixed_commission_cents) > 0 && row.payout_milestone === 'actual_check_in') {
+    return { method: 'fixed_ready_stay' as const, snapshot: row, fixedCents: Number(row.fixed_commission_cents), rate: null };
+  }
+  if (row.kind === 'service_revenue_percentage' && row.commission_basis === 'service_revenue' && typeof row.commission_rate === 'number' && Number.isFinite(row.commission_rate) && row.commission_rate > 0 && row.commission_rate <= 1) {
+    return { method: 'service_revenue_percentage' as const, snapshot: row, fixedCents: null, rate: row.commission_rate };
+  }
+  return { method: 'review_required' as const, snapshot: row, fixedCents: null, rate: null };
+}
+
+async function getVerifiedCommissionCheckIn(client: SupabaseClient, rentalId: string | null) {
+  if (!rentalId) return null;
+  const { data, error } = await client.from('rental_milestones')
+    .select('status, occurred_at, meta').eq('rental_id', rentalId).eq('code', 'check_in').maybeSingle();
+  if (error || data?.status !== 'completed' || !data.occurred_at || new Date(data.occurred_at).getTime() > Date.now()) return null;
+  const meta = data.meta && typeof data.meta === 'object' && !Array.isArray(data.meta) ? data.meta as Record<string, unknown> : {};
+  const proof = meta.affiliate_checkin_verification;
+  if (!proof || typeof proof !== 'object' || Array.isArray(proof)) return null;
+  const attestation = proof as Record<string, unknown>;
+  if (!isUuid(attestation.verified_by) || typeof attestation.evidence_note !== 'string' || !attestation.evidence_note.trim()) return null;
+  return { at: data.occurred_at as string, by: attestation.verified_by };
+}
+
+export async function getAffiliateCommissionPayoutHoldReason(client: SupabaseClient, bookingRequestId: string) {
+  const { data: booking, error: bookingError } = await client.from('booking_requests')
+    .select('status, payment_status').eq('id', bookingRequestId).maybeSingle();
+  if (bookingError || !booking) return 'booking_status_unavailable';
+  if (String(booking.status ?? '').toLowerCase() === 'cancelled') return 'booking_cancelled_review';
+  if (String(booking.payment_status ?? '').toLowerCase() !== 'paid') return 'guest_payment_not_fully_paid';
+  for (const table of ['payments', 'transactions'] as const) {
+    const column = 'booking_request_id';
+    const { data, error } = await client.from(table).select('id').eq(column, bookingRequestId).in('status', ['refunded', 'cancelled']).limit(1);
+    if (error) return 'refund_history_unavailable';
+    if (data?.length) return 'refund_or_cancellation_requires_manual_review';
+  }
+  return null;
 }
 
 async function standardConfirmationIsComplete({
@@ -459,6 +522,8 @@ export async function ensureAffiliateConversionForBooking({
         'payment_status',
         'owner_transfer_confirmed_at',
         'disney_confirmation_number',
+        'affiliate_commission_terms_snapshot',
+        'affiliate_commission_terms_snapshotted_at',
       ].join(', '),
     )
     .eq('id', bookingRequestId)
@@ -518,6 +583,30 @@ export async function ensureAffiliateConversionForBooking({
   let resolvedRentalId = rentalId ?? null;
   let confirmedEvent = source;
 
+  const readyStayContext = await getReadyStayForBooking(supabase, bookingRequestId);
+  if (readyStayContext.reason) {
+    const existing = await getExistingConversion(supabase, bookingRequestId);
+    const held = await upsertReviewConversion({
+      client: supabase, existing, bookingRequestId, affiliateId, leadId: legacyLead.leadId,
+      source, rentalId, confirmedEvent, confirmedAt: nowIso, bookingAmount: null,
+      bookingAmountSource: null, commissionRate: null, reason: readyStayContext.reason,
+    });
+    return held;
+  }
+  if (booking.affiliate_commission_terms_snapshot && !readyStayContext.stay) {
+    const existing = await getExistingConversion(supabase, bookingRequestId);
+    return upsertReviewConversion({
+      client: supabase, existing, bookingRequestId, affiliateId, leadId: legacyLead.leadId,
+      source, rentalId, confirmedEvent, confirmedAt: nowIso, bookingAmount: null,
+      bookingAmountSource: null, commissionRate: null, reason: 'ready_stay_link_missing_for_commission_snapshot',
+    });
+  }
+  const isReadyStayBooking = isReadyStaySource(source, booking) || Boolean(readyStayContext.stay);
+  if (readyStayContext.stay?.rental_id) resolvedRentalId = rentalId ?? readyStayContext.stay.rental_id;
+  const snapshottedTerms = isReadyStayBooking && readyStayContext.stay && booking.affiliate_commission_terms_snapshot
+    ? readReadyStayCommissionTerms(booking.affiliate_commission_terms_snapshot, affiliateId, readyStayContext.stay.id)
+    : null;
+
   if (isReadyStaySource(source, booking)) {
     if (booking.payment_status !== 'paid') {
       logConversionDecision({ bookingRequestId, affiliateId, source, eligible: false, reason: 'ready_stay_not_paid' });
@@ -566,14 +655,22 @@ export async function ensureAffiliateConversionForBooking({
   }
 
   const { amount: bookingAmount, source: bookingAmountSource } = selectBookingAmount(booking);
-  const commissionRate = commissionRateForAffiliate(affiliate.tier, affiliate.commission_rate);
+  const commissionRate = snapshottedTerms?.method === 'fixed_ready_stay'
+    ? null
+    : snapshottedTerms?.method === 'service_revenue_percentage'
+      ? snapshottedTerms.rate
+      : snapshottedTerms?.method === 'review_required'
+        ? null
+        : commissionRateForAffiliate(affiliate.tier, affiliate.commission_rate);
   const existing = await getExistingConversion(supabase, bookingRequestId);
-  const payout = await resolveLockedPayoutCents(supabase, bookingRequestId, resolvedRentalId, isReadyStaySource(source, booking));
+  const payout = await resolveLockedPayoutCents(supabase, bookingRequestId, resolvedRentalId, isReadyStayBooking);
   const guestCents = bookingAmount == null ? null : Math.round(bookingAmount * 100);
   const spreadCents = guestCents == null || payout.cents == null ? null : serviceRevenueCents(guestCents, payout.cents);
   const reviewReasons = [
     !bookingAmount ? 'final_guest_accommodation_amount_missing' : null,
-    commissionRate == null ? 'affiliate_tier_or_rate_override_requires_review' : null,
+    snapshottedTerms?.method === 'review_required' ? 'ready_stay_commission_snapshot_requires_review' : null,
+    booking.affiliate_commission_terms_snapshot && isReadyStayBooking && readyStayContext.stay && !snapshottedTerms ? 'ready_stay_commission_snapshot_invalid' : null,
+    commissionRate == null && snapshottedTerms?.method !== 'fixed_ready_stay' ? 'affiliate_tier_or_rate_override_requires_review' : null,
     payout.reason,
     bookingAmount && payout.cents != null && spreadCents == null ? 'financial_inputs_invalid' : null,
   ].filter((reason): reason is string => Boolean(reason));
@@ -591,7 +688,15 @@ export async function ensureAffiliateConversionForBooking({
   const ownerPayoutUsd = ownerPayoutCents / 100;
   const serviceRevenue = spreadCents! / 100;
   const appliedRate = commissionRate!;
-  const commissionAmount = calculateCommission(serviceRevenue, appliedRate);
+  const fixedCommissionCents = snapshottedTerms?.method === 'fixed_ready_stay' ? snapshottedTerms.fixedCents : null;
+  const commissionMethod = fixedCommissionCents == null ? 'service_revenue_percentage' : 'fixed_ready_stay';
+  const commissionAmount = fixedCommissionCents == null ? calculateCommission(serviceRevenue, appliedRate) : fixedCommissionCents / 100;
+  const checkIn = fixedCommissionCents == null ? null : await getVerifiedCommissionCheckIn(supabase, resolvedRentalId);
+  const detectedPayoutHold = fixedCommissionCents == null ? null : await getAffiliateCommissionPayoutHoldReason(supabase, bookingRequestId);
+  // Stripe dispute events are not currently linked to booking records in the
+  // payment ledger. Fixed offers therefore start with an explicit admin
+  // payment/refund/dispute verification hold; clearing it requires an audit note.
+  const payoutHoldReason = fixedCommissionCents == null ? null : detectedPayoutHold ?? 'manual_financial_status_review_required';
 
   if (existing) {
     if (isUnfinalizedReview(existing)) {
@@ -603,6 +708,13 @@ export async function ensureAffiliateConversionForBooking({
         service_revenue_usd: serviceRevenue,
         commission_rate: appliedRate,
         commission_amount_usd: commissionAmount,
+        commission_method: commissionMethod,
+        fixed_commission_cents: fixedCommissionCents,
+        commission_terms_snapshot: snapshottedTerms?.snapshot ?? null,
+        commission_check_in_verified_at: payoutHoldReason ? null : checkIn?.at ?? null,
+        commission_check_in_verified_by: payoutHoldReason ? null : checkIn?.by ?? null,
+        payout_hold_reason: payoutHoldReason,
+        payout_hold_set_at: payoutHoldReason ? nowIso : null,
         review_required: false,
         review_reason: null,
         updated_at: nowIso,
@@ -638,6 +750,13 @@ export async function ensureAffiliateConversionForBooking({
     service_revenue_usd: serviceRevenue,
     commission_rate: appliedRate,
     commission_amount_usd: commissionAmount,
+    commission_method: commissionMethod,
+    fixed_commission_cents: fixedCommissionCents,
+    commission_terms_snapshot: snapshottedTerms?.snapshot ?? null,
+    commission_check_in_verified_at: payoutHoldReason ? null : checkIn?.at ?? null,
+    commission_check_in_verified_by: payoutHoldReason ? null : checkIn?.by ?? null,
+    payout_hold_reason: payoutHoldReason,
+    payout_hold_set_at: payoutHoldReason ? nowIso : null,
     confirmed_at: nowIso,
     conversion_source: source,
     rental_id: resolvedRentalId,
